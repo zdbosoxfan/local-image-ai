@@ -3884,7 +3884,9 @@ dependencies = [
  "egui_extras",
  "li-color",
  "log",
+ "photocraft-codecs",
  "photocraft-text",
+ "rfd",
  "serde",
  "serde_json",
 ]
@@ -4354,6 +4356,7 @@ dependencies = [
  "li-i18n",
  "li-ui-kit",
  "photocraft-codecs",
+ "pollster 1.0.1",
  "rfd",
  "serde_json",
 ]
@@ -6001,7 +6004,6 @@ dependencies = [
  "photocraft-vector",
  "pollster 1.0.1",
  "rayon",
- "rfd",
  "serde",
  "serde_json",
  "sys-locale",

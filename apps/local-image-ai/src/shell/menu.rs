@@ -4,43 +4,36 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use li_i18n::tl;
+use li_ui_kit::dialog_filter::{FileDialogExt as _, async_file_dialog};
 
 use super::{Action, Compare};
 use crate::app::AppState;
 use crate::io::SaveMode;
 
+#[derive(Default)]
 pub(super) struct Menu {
-    /// Open's dialog, parented to the window.
-    dialog: rfd::FileDialog,
-    /// The Open dialog while it is up; it runs on its own thread so the window keeps drawing.
+    /// The Open dialog while it is up; a helper thread waits for it so the window keeps drawing.
     picking: Option<Receiver<Option<PathBuf>>>,
 }
 
 impl Menu {
-    pub(super) fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        // Linux file portals match extensions case-sensitively, and cameras write IMG_0001.TIF.
-        let extensions: Vec<String> = photocraft_codecs::PHOTO_EXTENSIONS
-            .iter()
-            .filter(|ext| photocraft_codecs::is_readable_extension(ext, false))
-            .flat_map(|ext| [ext.to_string(), ext.to_ascii_uppercase()])
-            .collect();
-        let dialog = rfd::FileDialog::new().set_parent(cc).set_title(tl!("Open image")).add_filter(tl!("Images"), &extensions);
-        Self { dialog, picking: None }
-    }
-
     pub(super) fn ask_open(&mut self, ctx: &egui::Context) {
         if self.picking.is_some() {
             return;
         }
-        let (sender, picked) = mpsc::channel();
-        let (dialog, ctx) = (self.dialog.clone(), ctx.clone());
+        let extensions: Vec<&str> =
+            photocraft_codecs::PHOTO_EXTENSIONS.iter().copied().filter(|ext| photocraft_codecs::is_readable_extension(ext, false)).collect();
+        // The dialog opens here, on the UI thread (macOS needs that); the future only waits for the answer.
+        let picked = async_file_dialog().set_title(tl!("Open image")).add_filter_nocase(tl!("Images"), &extensions).pick_file();
+        let (sender, answer) = mpsc::channel();
+        let ctx = ctx.clone();
         std::thread::spawn(move || {
             // A closed receiver means the app has quit.
-            if sender.send(dialog.pick_file()).is_ok() {
+            if sender.send(pollster::block_on(picked).map(|file| file.path().to_owned())).is_ok() {
                 ctx.request_repaint();
             }
         });
-        self.picking = Some(picked);
+        self.picking = Some(answer);
     }
 
     /// The file chosen in the Open dialog, once, when the user has picked one.

@@ -130,7 +130,7 @@ pub mod crop_ui;
 pub mod develop_filter_ui;
 pub mod develop_layer;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod dialog_filter;
+pub use li_ui_kit::dialog_filter;
 pub mod dialogs;
 pub mod direct_select;
 pub mod discard_ui;

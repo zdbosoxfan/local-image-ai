@@ -45,7 +45,7 @@ impl Shell {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         li_ui_kit::fonts::install_editor(&cc.egui_ctx);
         li_ui_kit::theme::apply_tokens(&cc.egui_ctx, Tokens::whitesur());
-        Self { menu: menu::Menu::new(cc), view: view::View::new(cc.wgpu_render_state.as_ref()), layers: layers::Layers::default(), hand: false }
+        Self { menu: menu::Menu::default(), view: view::View::new(cc.wgpu_render_state.as_ref()), layers: layers::Layers::default(), hand: false }
     }
 }
 
@@ -93,8 +93,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     }
                 });
                 ui.add_enabled_ui(doc.is_some_and(|d| d.path.is_some()), |ui| {
-                    let response = widgets::secondary_button(ui, tl!("Save over original"), 0.0);
-                    if response.on_hover_text(tl!("The original goes to the desktop trash first")).clicked() {
+                    ui.label(RichText::new(tl!("(original to Trash)")).color(t.text_faint));
+                    if widgets::secondary_button(ui, tl!("Save over original"), 0.0).clicked() {
                         action = Some(Action::Save(SaveMode::Overwrite));
                     }
                 });
@@ -153,7 +153,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         });
         let AppState { docs, active, tools: selection_tools, .. } = state;
         let Some(open) = docs.get_mut(*active) else { return };
-        let tool = (!shell.hand && tools.contains(&selection_tools.active)).then(|| selection_tools.active_mut());
+        // Hand only stops the tool's pointer input: the selection stays drawn while the user pans.
+        let tool = tools.contains(&selection_tools.active).then(|| selection_tools.active_mut());
         shell.view.show(ui, open, tool, shell.hand);
     });
     state.models.show(&ctx);
@@ -203,7 +204,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
 /// The status bar's right end, laid out right to left: Fit, zoom in, the zoom menu, zoom out.
 fn zoom_controls(ui: &mut egui::Ui, zoom: f32, action: &mut Option<Action>) {
     let actual = zoom * ui.ctx().pixels_per_point();
-    if selection(ui, tl!("Fit"), false, SelectionStyle::Pill, None).clicked() {
+    if widgets::secondary_button(ui, tl!("Fit"), 0.0).clicked() {
         *action = Some(Action::Fit);
     }
     if icon_button(ui, "plus", SMALL_BUTTON, SMALL_ICON, false, true, tl!("Zoom in")).clicked() {

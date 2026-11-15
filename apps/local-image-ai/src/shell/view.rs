@@ -361,6 +361,32 @@ mod tests {
     }
 
     #[test]
+    fn hand_stops_the_tools_input_but_keeps_its_overlay() {
+        #[derive(Default)]
+        struct Recording {
+            pointer: usize,
+            overlay: std::cell::Cell<usize>,
+        }
+        impl Tool for Recording {
+            fn options(&mut self, _ui: &mut egui::Ui) {}
+            fn pointer(&mut self, _response: &egui::Response, _camera: Camera, _doc: &mut Document) {
+                self.pointer += 1;
+            }
+            fn overlay(&self, _painter: &egui::Painter, _camera: Camera, _doc: &Document) {
+                self.overlay.set(self.overlay.get() + 1);
+            }
+        }
+        let image = Image::from_u8(8, 8, ChannelLayout::Rgb, vec![0; 8 * 8 * 3]).unwrap();
+        let mut open = OpenDoc { key: 0, path: None, name: "synthetic".into(), doc: Document::open(image, 1 << 20).unwrap() };
+        let (mut view, mut tool) = (View::new(None), Recording::default());
+        let ctx = egui::Context::default();
+        for hand in [true, false] {
+            ctx.run_ui(egui::RawInput::default(), |ui| view.show(ui, &mut open, Some(&mut tool), hand)).textures_delta.clear();
+        }
+        assert_eq!((tool.pointer, tool.overlay.get()), (1, 2), "Hand skips pointer input only");
+    }
+
+    #[test]
     fn fit_leaves_a_margin_and_survives_an_empty_area() {
         let area = Rect::from_min_size(pos2(0.0, 0.0), Vec2::new(1032.0, 532.0));
         assert_eq!(fit_zoom(area, 2000, 1000), 0.5);
