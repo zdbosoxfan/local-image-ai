@@ -3728,6 +3728,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "li-ai-doc"
+version = "0.8.0-alpha"
+dependencies = [
+ "li-raster",
+ "photocraft-codecs",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "li-attributions"
 version = "0.8.0-alpha"
 dependencies = [
