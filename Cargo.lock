@@ -4368,9 +4368,11 @@ dependencies = [
  "egui_kittest",
  "li-ai",
  "li-ai-doc",
+ "li-ai-ui",
  "li-canvas",
  "li-i18n",
  "li-ui-kit",
+ "log",
  "photocraft-codecs",
  "serde_json",
 ]
