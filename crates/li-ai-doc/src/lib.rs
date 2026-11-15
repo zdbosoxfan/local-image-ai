@@ -56,6 +56,8 @@ pub struct Layer {
     pub visible: bool,
     /// 0..=1.
     pub opacity: f32,
+    /// When its first job started; layers stack in this order.
+    rank: u64,
 }
 
 impl Layer {
@@ -71,6 +73,7 @@ pub struct Job {
     rect: Region,
     mask: Arc<Mask>,
     target: Option<LayerId>,
+    rank: u64,
 }
 
 impl Job {
@@ -161,21 +164,25 @@ impl Document {
     }
 
     /// Freezes the working mask's painted area for a new job.
-    pub fn start_job(&self, kind: JobKind) -> Result<Job, Error> {
+    pub fn start_job(&mut self, kind: JobKind) -> Result<Job, Error> {
         let rect = painted_bounds(&self.mask).ok_or(Error::EmptyMask)?;
         let mask = self.mask.crop(rect.x0 as usize, rect.y0 as usize, rect.width() as usize, rect.height() as usize);
-        Ok(Job { kind, rect, mask: Arc::new(mask), target: None })
+        let rank = self.next_id;
+        self.next_id += 1;
+        Ok(Job { kind, rect, mask: Arc::new(mask), target: None, rank })
     }
 
     /// "Try again": the same job on the same mask, whose result becomes another candidate.
     pub fn retry_job(&self, layer: LayerId) -> Result<Job, Error> {
         let layer = &self.layers[self.index_of(layer)?];
-        Ok(Job { kind: layer.kind, rect: layer.rect, mask: Arc::clone(&layer.mask), target: Some(layer.id) })
+        Ok(Job { kind: layer.kind, rect: layer.rect, mask: Arc::clone(&layer.mask), target: Some(layer.id), rank: layer.rank })
     }
 
     /// Adds a finished job's patch as one undo step at the end of history, however late it
-    /// arrives: a retry becomes the picked candidate of its layer, anything else a new top layer
-    /// (as does a retry whose layer was discarded meanwhile).
+    /// arrives. It becomes the picked candidate of the layer for its selection: its retry layer,
+    /// or the layer of the same kind on the same mask. With no such layer (none yet, or discarded
+    /// meanwhile) it becomes a new layer where its job started: above the layers whose jobs started
+    /// earlier, below the later ones.
     pub fn attach_result(&mut self, job: Job, patch: Image, recipe: Value) -> Result<LayerId, Error> {
         let (width, height) = (job.rect.width(), job.rect.height());
         let is_rgba = patch.layout() == ChannelLayout::Rgba && matches!(patch.sample_type(), SampleType::U8 | SampleType::U16);
@@ -183,7 +190,9 @@ impl Document {
             return Err(Error::PatchMismatch { width, height });
         }
         let candidate = Candidate { patch: Arc::new(patch), recipe };
-        if let Some(index) = job.target.and_then(|id| self.index_of(id).ok()) {
+        let selection = |l: &Layer| l.kind == job.kind && l.rect == job.rect && l.mask == job.mask;
+        let target = job.target.and_then(|id| self.index_of(id).ok());
+        if let Some(index) = target.or_else(|| self.layers.iter().rposition(selection)) {
             let mut layer = self.layers[index].clone();
             layer.candidates.push(candidate);
             layer.picked = layer.candidates.len() - 1;
@@ -194,8 +203,10 @@ impl Document {
         }
         let id = LayerId(self.next_id);
         self.next_id += 1;
-        let layer = Layer { id, kind: job.kind, rect: job.rect, mask: job.mask, candidates: vec![candidate], picked: 0, visible: true, opacity: 1.0 };
-        self.commit(Op::Insert { index: self.layers.len(), layer });
+        let index = self.layers.iter().position(|l| l.rank > job.rank).unwrap_or(self.layers.len());
+        let layer =
+            Layer { id, kind: job.kind, rect: job.rect, mask: job.mask, candidates: vec![candidate], picked: 0, visible: true, opacity: 1.0, rank: job.rank };
+        self.commit(Op::Insert { index, layer });
         Ok(id)
     }
 

@@ -142,6 +142,37 @@ fn mask_strokes_made_while_a_job_runs_stay_undoable_and_the_late_result_lands_la
 }
 
 #[test]
+fn fresh_jobs_arriving_after_other_edits_become_candidates_on_their_own_selections_layer() {
+    let mut doc = Document::open(base(32, 32, ChannelLayout::Rgb, SampleType::U8), CAP).expect("supported base");
+    paint(&mut doc, rect(2, 2, 6, 6));
+    let first = doc.start_job(JobKind::Remove).expect("mask painted");
+    let second = doc.start_job(JobKind::Remove).expect("mask painted");
+    doc.clear_mask();
+    paint(&mut doc, rect(20, 20, 4, 4));
+    let other = doc.start_job(JobKind::Edit).expect("mask painted");
+    let other = doc.attach_result(other, patch(4, 4, 9), json!({})).expect("patch fits");
+
+    let own = doc.attach_result(first, patch(6, 6, 1), json!({"seed": 1})).expect("patch fits");
+    assert_eq!(doc.attach_result(second, patch(6, 6, 2), json!({"seed": 2})), Ok(own), "the second result joins the same selection's layer");
+    let ids: Vec<_> = doc.layers().iter().map(|l| l.id).collect();
+    assert_eq!(ids, [own, other], "a late result is never a new top layer");
+    let layer = &doc.layers()[0];
+    assert_eq!((layer.rect.x0, layer.rect.y0, layer.candidates.len(), layer.picked), (2, 2, 2, 1));
+
+    let state = |doc: &Document| doc.layers().iter().map(|l| l.candidates.len()).collect::<Vec<_>>();
+    for want in [vec![1, 1], vec![1], vec![]] {
+        assert!(doc.undo());
+        assert_eq!(state(&doc), want, "undo takes the late steps back in arrival order");
+    }
+    assert!(doc.undo());
+    assert!(doc.working_mask().data.iter().all(|&v| v == 0), "then the stroke made while the jobs ran");
+    assert!(doc.undo());
+    assert_eq!(doc.working_mask().get(3, 3), 255, "then the clear");
+    assert!(doc.undo());
+    assert!(!doc.undo());
+}
+
+#[test]
 fn try_again_adds_a_candidate_on_the_same_mask_and_undo_takes_it_back() {
     let mut doc = Document::open(base(16, 16, ChannelLayout::Rgb, SampleType::U8), CAP).expect("supported base");
     paint(&mut doc, (1, 1, dab(10)));
