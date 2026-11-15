@@ -43,7 +43,7 @@ pub mod workflows;
 
 pub use catalog::ModelId;
 pub use comfy::{ComfyClient, JobControl, Progress, Stage};
-pub use ops::{Ai, GenerateMode, GenerateRequest, RefineStep, RemoveEngine};
+pub use ops::{Ai, GenerateMode, GenerateRequest, RefineStep, Removal, RemoveEngine, RemoveOptions};
 pub use settings::AiSettings;
 
 /// The AI service as configured: `LOCAL_IMAGE_COMFY` (`host:port`, for tests and demos) or the
