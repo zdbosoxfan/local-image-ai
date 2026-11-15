@@ -18,6 +18,7 @@ li-ai-ui = { path = "../../crates/li-ai-ui" }
 li-canvas.workspace = true
 li-i18n.workspace = true
 li-ui-kit = { workspace = true, features = ["rfd"] }
+lightcraft-sysmem.workspace = true
 log.workspace = true
 photocraft-codecs.workspace = true
 pollster.workspace = true
