@@ -3747,7 +3747,6 @@ dependencies = [
  "image",
  "li-gpu",
  "li-testkit",
- "log",
  "rayon",
 ]
 
@@ -5932,7 +5931,6 @@ dependencies = [
  "egui",
  "egui_extras",
  "egui_kittest",
- "half",
  "image",
  "li-ai",
  "li-attributions",
