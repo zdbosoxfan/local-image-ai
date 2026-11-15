@@ -39,10 +39,10 @@ pub struct Shell {
     layers: layers::Layers,
     /// The Hand tool is picked on the rail instead of a selection tool.
     hand: bool,
-    /// Generate was once picked in the workspace row; from then on its workspace shows with no
-    /// image open. Picking it on the start screen first keeps the start screen, which lists what
-    /// it needs.
-    generate_picked: bool,
+    /// A workspace was picked in the workspace row; from then on its options, tools and inspector
+    /// show with no image open, and Generate's workspace replaces the start page. Picking a task
+    /// on the start page keeps the start page, which lists what the task needs.
+    workspace_picked: bool,
 }
 
 impl Shell {
@@ -54,7 +54,7 @@ impl Shell {
             view: view::View::new(cc.wgpu_render_state.as_ref()),
             layers: layers::Layers::default(),
             hand: false,
-            generate_picked: false,
+            workspace_picked: false,
         }
     }
 }
@@ -85,17 +85,22 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.label(RichText::new("Local Image AI").font(li_ui_kit::fonts::semibold(li_ui_kit::widget_style::EDITOR_BUTTON_FONT)));
             menu::menus(ui, state, &mut shell.view.compare, &mut action);
-            if let Some(open) = state.doc() {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(RichText::new(&open.name).color(t.text_faint)));
-            }
+            let title = state.doc().map_or(tl!("No image open"), |open| open.name.as_str());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(RichText::new(title).color(t.text_faint)));
         });
     });
+    if state.models.is_open() {
+        egui::Panel::bottom("status").show(ui, |ui| status::bar(ui, state));
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| state.models.show(ui));
+        finish(app, &ctx, action);
+        return;
+    }
     egui::Panel::top("workspaces").show(ui, |ui| {
         ui.horizontal(|ui| {
             for kind in JobKind::ALL {
                 if selection(ui, kind.label(), state.job == kind, SelectionStyle::Pill, None).clicked() {
                     state.job = kind;
-                    shell.generate_picked |= kind == JobKind::Generate;
+                    shell.workspace_picked = true;
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -114,6 +119,16 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             });
         });
     });
+    if state.doc().is_none() && !shell.workspace_picked {
+        egui::Panel::bottom("status").show(ui, |ui| status::bar(ui, state));
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| match firstrun::show(ui, state, jobs) {
+            Some(firstrun::Start::Open) => action = Some(Action::Open),
+            Some(firstrun::Start::Models) => action = Some(Action::Models),
+            None => {}
+        });
+        finish(app, &ctx, action);
+        return;
+    }
     let job = jobs.get_mut(state.job);
     egui::Panel::top("options").show(ui, |ui| ui.horizontal(|ui| job.options_bar(ui, state)));
     egui::Panel::bottom("status").show(ui, |ui| {
@@ -151,12 +166,16 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         }
     });
     egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
-        if state.job == JobKind::Generate && (shell.generate_picked || state.doc().is_some()) {
+        if state.job == JobKind::Generate {
             jobs.generate.workspace(ui, state);
             return;
         }
         if state.doc().is_none() {
-            firstrun::show(ui, state);
+            match firstrun::show(ui, state, jobs) {
+                Some(firstrun::Start::Open) => action = Some(Action::Open),
+                Some(firstrun::Start::Models) => action = Some(Action::Models),
+                None => {}
+            }
             return;
         }
         egui::Panel::top("documents").frame(egui::Frame::NONE.fill(t.chrome)).show(ui, |ui| {
@@ -179,8 +198,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         let tool = tools.contains(&selection_tools.active).then(|| selection_tools.active_mut());
         shell.view.show(ui, open, tool, shell.hand);
     });
-    state.models.show(&ctx);
+    finish(app, &ctx, action);
+}
 
+/// Opens what the Open dialog picked and carries out this frame's menu or button action.
+fn finish(app: &mut App, ctx: &egui::Context, action: Option<Action>) {
     if let Some(path) = app.shell.menu.picked()
         && let Err(error) = app.open(&path)
     {
@@ -189,7 +211,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     let ppp = ctx.pixels_per_point();
     match action {
         None => {}
-        Some(Action::Open) => app.shell.menu.ask_open(&ctx),
+        Some(Action::Open) => app.shell.menu.ask_open(ctx),
         Some(Action::Models) => app.state.models.open(app.state.job),
         Some(Action::Save(mode)) => {
             if let Err(error) = app.save(mode) {

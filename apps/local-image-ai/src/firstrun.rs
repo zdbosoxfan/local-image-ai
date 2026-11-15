@@ -1,10 +1,13 @@
 //! The start screen shown while no image is open: pick a task, see whether ComfyUI answers and how
 //! to set it up, and what this machine has for the models (GPU memory, RAM, model folder).
 
+use std::path::Path;
 use std::sync::{Arc, Once, OnceLock};
 
 use egui::{Color32, Id, Rect, RichText, Sense, Stroke, StrokeKind, UiBuilder, pos2, vec2};
 use li_ai::discovery::Scan;
+use li_ai::family::{FileSpec, Role};
+use li_ai::licence;
 use li_ai::setup::Gpu;
 use li_i18n::tl;
 use li_ui_kit::fonts;
@@ -12,7 +15,7 @@ use li_ui_kit::theme::Tokens;
 use li_ui_kit::widgets;
 
 use crate::app::AppState;
-use crate::jobs::JobKind;
+use crate::jobs::{JobKind, Jobs};
 use crate::settings::{self, Settings};
 use crate::status::Engine;
 
@@ -26,29 +29,49 @@ fn screen_id() -> Id {
     Id::new("local-image-ai-firstrun")
 }
 
-pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
+/// What the start page asks of the app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start {
+    Open,
+    /// The model library on the picked task, to get its missing files.
+    Models,
+}
+
+pub fn show(ui: &mut egui::Ui, state: &mut AppState, jobs: &mut Jobs) -> Option<Start> {
     let area = ui.max_rect().shrink2(vec2(28.0, 24.0));
     let engine = Rect::from_min_max(pos2(area.right() - ENGINE_WIDTH, area.top()), area.max);
     let tasks_area = Rect::from_min_max(area.min, pos2(engine.left() - 20.0, area.bottom()));
-    ui.scope_builder(UiBuilder::new().max_rect(tasks_area), |ui| tasks(ui, state));
+    let asked = ui.scope_builder(UiBuilder::new().max_rect(tasks_area), |ui| egui::ScrollArea::vertical().show(ui, |ui| tasks(ui, state, jobs)).inner).inner;
     ui.scope_builder(UiBuilder::new().max_rect(engine), |ui| {
         card_frame(ui).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             engine_panel(ui, state);
         })
     });
+    asked
 }
 
 fn comfy_up(engine: Engine) -> bool {
     matches!(engine, Engine::Ready | Engine::Busy | Engine::BusyElsewhere)
 }
 
-fn tasks(ui: &mut egui::Ui, state: &mut AppState) {
+fn tasks(ui: &mut egui::Ui, state: &mut AppState, jobs: &mut Jobs) -> Option<Start> {
     let t = Tokens::get(ui.ctx());
-    ui.label(RichText::new(tl!("What do you want to do?")).font(fonts::semibold(22.0)).color(t.text));
-    ui.label(RichText::new(tl!("Pick a task. Each one lists the files it needs, their size and licence, before anything downloads.")).color(t.text_faint));
+    let mut asked = None;
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.label(RichText::new(tl!("What do you want to do?")).font(fonts::semibold(22.0)).color(t.text));
+            ui.label(RichText::new(tl!("Pick a task. Each one lists the files it needs, their size and licence, before anything downloads.")).color(t.text_faint));
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if widgets::primary_button(ui, tl!("Open image...  Ctrl+O"), 0.0).clicked() {
+                asked = Some(Start::Open);
+            }
+        });
+    });
     ui.add_space(16.0);
     let up = comfy_up(state.status.engine());
+    let model_dir = state.settings.ai.model_dir();
     let gap = 12.0;
     let columns = if ui.available_width() > 640.0 { 3 } else { 2 };
     let width = (ui.available_width() - gap * (columns - 1) as f32) / columns as f32;
@@ -56,14 +79,87 @@ fn tasks(ui: &mut egui::Ui, state: &mut AppState) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for &kind in row {
-                if task_card(ui, kind, state.job == kind, up, width).clicked() {
+                let missing = jobs.get_mut(kind).files().iter().filter(|f| !li_ai::download::target_path(&model_dir, f).exists()).count();
+                if task_card(ui, kind, state.job == kind, task_status(kind, up, missing, &t), width).clicked() {
                     state.job = kind;
                 }
             }
         });
         ui.add_space(gap);
     }
-    ui.label(RichText::new(tl!("Drop a TIFF, JPEG or PNG anywhere in this window to open it.")).color(t.text_faint));
+    ui.label(RichText::new(tl!("Or drop a TIFF, JPEG or PNG anywhere in this window.")).color(t.text_faint));
+    ui.add_space(16.0);
+    if needs(ui, state.job, &jobs.get_mut(state.job).files(), &model_dir) {
+        asked = Some(Start::Models);
+    }
+    asked
+}
+
+/// The picked task's files: part, name, size, licence and whether it is on disk, under the
+/// strictest licence, which is the task's. `true` when Get them in Models was pressed.
+fn needs(ui: &mut egui::Ui, kind: JobKind, files: &[FileSpec], model_dir: &Path) -> bool {
+    let t = Tokens::get(ui.ctx());
+    let mut asked = false;
+    card_frame(ui).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            let title = li_i18n::fmt(tl!("{task} - what it needs"), &[("task", task_text(kind).0)]);
+            ui.label(RichText::new(title).font(fonts::semibold(13.0)).color(t.text));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                li_ai_ui::library::licence_chip(ui, &licence::strictest(files.iter().map(|f| licence::client_use(f, None))));
+            });
+        });
+        ui.label(RichText::new(tl!("The strictest file sets the task's licence.")).color(t.text_faint));
+        if files.is_empty() {
+            ui.label(RichText::new(tl!("No model files: this task runs on what is already here.")).color(t.text_faint));
+            return;
+        }
+        ui.add_space(6.0);
+        let missing: Vec<&FileSpec> = files.iter().filter(|f| !li_ai::download::target_path(model_dir, f).exists()).collect();
+        egui::Grid::new("start-needs").num_columns(5).spacing(vec2(16.0, 6.0)).striped(false).show(ui, |ui| {
+            for title in [tl!("Part"), tl!("File"), tl!("Size"), tl!("Licence"), tl!("Check")] {
+                ui.label(RichText::new(title).font(fonts::semibold(11.0)).color(t.text_faint));
+            }
+            ui.end_row();
+            for file in files {
+                ui.label(RichText::new(part(file.role)).color(t.text_dim));
+                ui.label(RichText::new(&file.name).font(fonts::mono(11.0)).color(t.text));
+                let size = if file.bytes == 0 { tl!("n/a").to_owned() } else { li_ai::download::human_bytes(file.bytes) };
+                ui.label(RichText::new(size).color(t.text_dim));
+                li_ai_ui::library::licence_chip(ui, &licence::client_use(file, None));
+                let present = !missing.iter().any(|m| m.name == file.name);
+                let (dot, text) = if present { (t.success, tl!("Present")) } else { (t.warning, tl!("Not downloaded")) };
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
+                    ui.painter().circle_filled(rect.center(), 3.5, dot);
+                    ui.label(RichText::new(text).color(t.text_dim));
+                });
+                ui.end_row();
+            }
+        });
+        if !missing.is_empty() {
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let bytes: u64 = missing.iter().map(|f| f.bytes).sum();
+                let to_get = li_i18n::fmt(tl!("To download: {n} files, {size}"), &[("n", &missing.len().to_string()), ("size", &li_ai::download::human_bytes(bytes))]);
+                ui.label(RichText::new(to_get).color(t.text_faint));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    asked = widgets::primary_button(ui, tl!("Get them in Models"), 0.0).clicked();
+                });
+            });
+        }
+    });
+    asked
+}
+
+fn part(role: Role) -> &'static str {
+    match role {
+        Role::Unet | Role::Checkpoint => tl!("Model"),
+        Role::Clip | Role::Clip2 | Role::Clip3 | Role::Clip4 => tl!("Text encoder"),
+        Role::Vae => tl!("VAE"),
+        Role::Lora => tl!("LoRA"),
+        Role::Upscaler => tl!("Upscaler"),
+    }
 }
 
 /// Title, description and what the task needs before it can run.
@@ -77,20 +173,21 @@ fn task_text(kind: JobKind) -> (&'static str, &'static str) {
     }
 }
 
-/// The status line: (dot, state, detail).
-fn task_status(kind: JobKind, comfy_up: bool, t: &Tokens) -> (Color32, &'static str, &'static str) {
+/// The status line: (dot, state, detail). Remove is always ready through Quick Heal; the others
+/// need their files, and all but Cutout need ComfyUI.
+fn task_status(kind: JobKind, comfy_up: bool, missing: usize, t: &Tokens) -> (Color32, &'static str, String) {
     match kind {
-        JobKind::Remove => (t.success, tl!("Ready"), tl!("- Quick Heal and LaMa on CPU")),
-        JobKind::Cutout => (t.success, tl!("Ready"), tl!("- runs without ComfyUI")),
-        _ if comfy_up => (t.success, tl!("ComfyUI ready"), tl!("- pick it to check its files")),
-        _ => (t.warning, tl!("Needs ComfyUI"), tl!("- see Engine")),
+        JobKind::Remove => (t.success, tl!("Ready"), tl!("- Quick Heal and LaMa on CPU").to_owned()),
+        _ if missing > 0 => (t.warning, tl!("Needs setup"), li_i18n::trn(li_i18n::current(), missing as u64, "- {n} file", "- {n} files")),
+        JobKind::Cutout => (t.success, tl!("Ready"), tl!("- runs without ComfyUI").to_owned()),
+        _ if comfy_up => (t.success, tl!("Ready"), String::new()),
+        _ => (t.warning, tl!("Needs ComfyUI"), tl!("- see Engine").to_owned()),
     }
 }
 
-fn task_card(ui: &mut egui::Ui, kind: JobKind, selected: bool, comfy_up: bool, width: f32) -> egui::Response {
+fn task_card(ui: &mut egui::Ui, kind: JobKind, selected: bool, (dot, status, detail): (Color32, &'static str, String), width: f32) -> egui::Response {
     let t = Tokens::get(ui.ctx());
     let (title, description) = task_text(kind);
-    let (dot, status, detail) = task_status(kind, comfy_up, &t);
     let (rect, response) = ui.allocate_exact_size(vec2(width, 124.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, title));
     let painter = ui.painter();

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use egui::{Align, Key, Layout, Modifiers};
+use li_ai::family::FileSpec;
 use li_ai::licence::{self, ClientUse};
 use li_ai::{ModelId, RemoveEngine};
 use li_ai_doc::{JobKind as DocJob, LayerId};
@@ -75,16 +76,20 @@ impl Model {
         }
     }
 
-    /// The strictest verdict over every file the engine may run.
-    fn client_use(self) -> ClientUse {
+    /// Every file the engine may run.
+    fn files(self) -> Vec<FileSpec> {
         let klein = li_ai::catalog::preset(ModelId::KleinRemove, "bf16").map(|p| p.files.as_slice()).unwrap_or_default();
         let lama = li_ai::catalog::on_device_files(li_seg::Group::Remove.official().id).map(|f| f.installed.as_slice()).unwrap_or_default();
-        let files: Vec<_> = match self {
-            Model::Klein => klein.iter().collect(),
-            Model::Lama => lama.iter().collect(),
-            Model::Auto => klein.iter().chain(lama).collect(),
-        };
-        licence::strictest(files.into_iter().map(|f| licence::client_use(f, None)))
+        match self {
+            Model::Klein => klein.to_vec(),
+            Model::Lama => lama.to_vec(),
+            Model::Auto => klein.iter().chain(lama).cloned().collect(),
+        }
+    }
+
+    /// The strictest verdict over every file the engine may run.
+    fn client_use(self) -> ClientUse {
+        licence::strictest(self.files().iter().map(|f| licence::client_use(f, None)))
     }
 }
 
@@ -157,6 +162,11 @@ impl Job for Remove {
             Ok(None) => {}
             Err(error) => state.last = Some(Finished { label: tl!("Layers").to_owned(), elapsed: Duration::ZERO, error: Some(error.into()) }),
         }
+    }
+
+    /// Quick Heal needs no model, so the start page lists what AI Remove runs.
+    fn files(&mut self) -> Vec<FileSpec> {
+        self.model.files()
     }
 
     fn run(&mut self, ctx: &egui::Context, state: &mut AppState) -> anyhow::Result<Running> {

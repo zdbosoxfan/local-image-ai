@@ -117,6 +117,10 @@ impl Job for Upscale {
         }
     }
 
+    fn files(&mut self) -> Vec<FileSpec> {
+        files(&self.model().0)
+    }
+
     fn run(&mut self, ctx: &egui::Context, state: &mut AppState) -> anyhow::Result<Running> {
         let open = state.doc().context(tl!("Open an image first."))?;
         let plan = plan(self.method, self.factor, open.doc.base().dimensions())?;
@@ -172,15 +176,19 @@ fn choice(method: Method, factor: u32, models_dir: &Path) -> Choice {
     }
 }
 
-/// The run's client-work verdict from its weights.
-fn verdict(choice: &Choice) -> ClientUse {
+/// The weights a choice runs; a custom CPU model has no catalogued files.
+fn files(choice: &Choice) -> Vec<FileSpec> {
     let file = |role, name: &str| FileSpec { role, name: name.to_owned(), ..FileSpec::default() };
-    let files = match choice {
+    match choice {
         Choice::Curated { id } => li_ai::catalog::preset(ModelId::intern(id), "default").map(|p| p.files.clone()).unwrap_or_default(),
         Choice::Seed { unet, vae } => vec![file(Role::Unet, unet), file(Role::Vae, vae)],
         Choice::Custom { .. } => Vec::new(),
-    };
-    li_ai::licence::strictest(files.iter().map(|f| li_ai::licence::client_use(f, None)))
+    }
+}
+
+/// The run's client-work verdict from its weights.
+fn verdict(choice: &Choice) -> ClientUse {
+    li_ai::licence::strictest(files(choice).iter().map(|f| li_ai::licence::client_use(f, None)))
 }
 
 fn size(width: u32, height: u32) -> String {

@@ -151,6 +151,10 @@ impl Job for Cutout {
         ui.label(egui::RichText::new(li_seg::estimate::estimate(spec.id, (spec.size * spec.size) as u64).label()).color(faint));
     }
 
+    fn files(&mut self) -> Vec<li_ai::family::FileSpec> {
+        li_ai::catalog::on_device_files(self.tier.spec().id).map(|f| f.installed.clone()).unwrap_or_default()
+    }
+
     fn run(&mut self, ctx: &egui::Context, state: &mut AppState) -> anyhow::Result<Running> {
         if let Some(reason) = self.blocked() {
             anyhow::bail!(reason);

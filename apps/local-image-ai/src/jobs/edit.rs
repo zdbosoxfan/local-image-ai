@@ -98,6 +98,10 @@ impl Job for Edit {
         }
     }
 
+    fn files(&mut self) -> Vec<li_ai::family::FileSpec> {
+        self.model().map(files).unwrap_or_default()
+    }
+
     fn run(&mut self, ctx: &egui::Context, state: &mut AppState) -> anyhow::Result<Running> {
         let retry = std::mem::take(&mut self.retry);
         let model = self.model().context("Install an edit model in the model browser first.")?;
@@ -190,8 +194,11 @@ fn models() -> Vec<ModelId> {
         .collect()
 }
 
+fn files(model: ModelId) -> Vec<li_ai::family::FileSpec> {
+    catalog::preset(model, catalog::default_variant(model)).map(|p| p.files.clone()).unwrap_or_default()
+}
+
 /// A run is as open as its strictest file.
 fn client_use(model: ModelId) -> ClientUse {
-    let files = catalog::preset(model, catalog::default_variant(model)).map(|p| p.files.as_slice()).unwrap_or_default();
-    licence::strictest(files.iter().map(|file| licence::client_use(file, None)))
+    licence::strictest(files(model).iter().map(|file| licence::client_use(file, None)))
 }

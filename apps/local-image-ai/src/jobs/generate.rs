@@ -642,6 +642,19 @@ impl Job for Generate {
         self.size_and_seed(ui);
     }
 
+    /// Draft and Refine's files, each once.
+    fn files(&mut self) -> Vec<li_ai::family::FileSpec> {
+        let mut files: Vec<li_ai::family::FileSpec> = Vec::new();
+        for model in [self.draft_model, self.refine_model] {
+            for file in li_ai::catalog::preset(model, li_ai::catalog::default_variant(model)).into_iter().flat_map(|p| &p.files) {
+                if !files.iter().any(|f| f.name == file.name) {
+                    files.push(file.clone());
+                }
+            }
+        }
+        files
+    }
+
     fn run(&mut self, ctx: &egui::Context, state: &mut AppState) -> anyhow::Result<Running> {
         self.collect();
         match std::mem::take(&mut self.next) {

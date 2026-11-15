@@ -245,3 +245,17 @@ fn question_mark_opens_the_sheet_which_holds_the_keys_until_closed() {
         assert!(h.query_by_label("Keyboard shortcuts").is_some());
     });
 }
+
+#[test]
+fn the_first_run_shows_the_start_page_without_the_editor_chrome() {
+    let (store, _) = local_image_store(json!({}));
+    with_store_backend(store, || {
+        let mut h = app();
+        assert!(h.query_by_label("Quick Heal").is_none(), "no options bar with no image open");
+        assert!(h.query_by_label("Hand").is_none(), "no tool rail with no image open");
+        h.get_by_label("Open image...  Ctrl+O");
+        h.get_by_label("Generate an image").click();
+        h.run();
+        h.get_by_label("Generate an image - what it needs");
+    });
+}

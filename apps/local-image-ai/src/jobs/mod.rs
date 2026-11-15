@@ -46,6 +46,9 @@ pub trait Job {
     /// The job's sections in the right inspector.
     fn inspector(&mut self, ui: &mut egui::Ui, state: &mut AppState);
 
+    /// The model files the job's current choice runs, which the start page lists.
+    fn files(&mut self) -> Vec<li_ai::family::FileSpec>;
+
     /// Freezes the inputs and starts the work with [`Running::spawn`]; the error says why the job
     /// cannot start now (no image, empty selection, engine off).
     fn run(&mut self, ctx: &egui::Context, state: &mut AppState) -> anyhow::Result<Running>;

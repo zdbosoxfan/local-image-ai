@@ -124,3 +124,20 @@ fn an_empty_library_on_all_jobs_says_so_and_reopening_drops_the_last_deletion_no
     h.run_steps(2);
     assert!(h.query_by_label("Moved Klein to the trash (1 GB freed)").is_none());
 }
+
+#[test]
+fn the_column_titles_sit_over_their_columns() {
+    use egui_kittest::kittest::NodeT;
+    let _lock = crate::testing::engine(crate::EngineStatus::default());
+    let h = harness(vec![entry("Klein", vec![Job::Remove], ClientUse::Cleared)]);
+    let left = |node: egui_kittest::Node<'_>| node.accesskit_node().bounding_box().unwrap().x0;
+    let disk = h.get_by_label("Disk").accesskit_node().bounding_box().unwrap();
+    // The legend repeats the chip further right, and the Group by control also says Licence.
+    let licence_title = h.get_all_by_label("Licence").find(|n| (n.accesskit_node().bounding_box().unwrap().y0 - disk.y0).abs() < 2.0).unwrap();
+    let chip = h.get_all_by_label("Licence: cleared for client work").map(left).fold(f64::MAX, f64::min);
+    for (title, value) in
+        [(left(licence_title), chip), (disk.x0, left(h.get_by_label(&li_ai::download::human_bytes(1 << 30)))), (left(h.get_by_label("VRAM need")), left(h.get_by_label("13 GB")))]
+    {
+        assert!((title - value).abs() < 1.0, "a title at x {title} over its column at x {value}");
+    }
+}

@@ -56,8 +56,12 @@ impl Models {
         self.library.open_loras(family);
     }
 
-    /// Draws the open windows; called once per frame.
-    pub fn show(&mut self, ctx: &egui::Context) {
-        self.library.show(ctx);
+    pub fn is_open(&self) -> bool {
+        self.library.is_open()
+    }
+
+    /// The library page, in place of the editor while it is open.
+    pub fn show(&mut self, ui: &mut egui::Ui) {
+        self.library.show(ui);
     }
 }

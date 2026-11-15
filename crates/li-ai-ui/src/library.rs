@@ -226,6 +226,8 @@ pub struct Library {
     job: Option<Job>,
     show_uncleared: bool,
     show_twice: bool,
+    /// Lists only models whose name holds this text.
+    search: String,
     expanded: Option<String>,
     entries: Vec<Entry>,
     scanned: Option<Instant>,
@@ -258,11 +260,13 @@ impl Library {
         self.open
     }
 
-    /// The window; call once per frame.
-    pub fn show(&mut self, ctx: &egui::Context) {
+    /// The page, drawn in place of the editor while open; call once per frame. The Editor button
+    /// and Esc close it.
+    pub fn show(&mut self, ui: &mut egui::Ui) {
         if !self.open {
             return;
         }
+        let ctx = ui.ctx().clone();
         if self.deleting.is_none()
             && let Some((what, target)) = REQUESTED.lock().ok().and_then(|mut r| r.take())
         {
@@ -281,19 +285,18 @@ impl Library {
             self.scanned = Some(Instant::now());
         }
         let settings = self.settings.clone();
-        let t = Tokens::get(ctx);
-        let screen = ctx.content_rect().size();
-        let size = vec2((screen.x - 80.0).clamp(720.0, 1360.0), (screen.y - 120.0).clamp(420.0, 800.0));
-        let mut open = true;
-        egui::Window::new(tl!("Models"))
-            .collapsible(false)
-            .resizable(false)
-            .fixed_size(size)
-            .frame(egui::Frame::window(&ctx.global_style()).fill(t.card).stroke(egui::Stroke::new(1.0, t.card_border)).inner_margin(egui::Margin::same(0)))
-            .open(&mut open)
-            .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
-            .show(ctx, |ui| self.content(ui, &t, &settings));
-        if !open || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        let t = Tokens::get(&ctx);
+        egui::Frame::new().fill(t.chrome).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if widgets::secondary_button(ui, tl!("Editor"), 0.0).on_hover_text(tl!("Back to the editor (Esc)")).clicked() {
+                    self.open = false;
+                }
+                ui.label(RichText::new(tl!("Models")).font(li_ui_kit::fonts::semibold(14.0)).color(t.text));
+            });
+        });
+        li_ui_kit::widgets::separator(ui, li_ui_kit::widgets::Profile::Editor, None);
+        self.content(ui, &t, &settings);
+        if !ctx.egui_wants_keyboard_input() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             self.open = false;
         }
         if self.deleting.is_some() || !model_browser::downloads().is_empty() {
@@ -302,25 +305,24 @@ impl Library {
     }
 
     fn content(&mut self, ui: &mut egui::Ui, t: &Tokens, settings: &AiSettings) {
-        egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 10)).show(ui, |ui| {
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
             ui.horizontal(|ui| {
                 let installed = li_i18n::fmt(tl!("Installed {n}"), &[("n", &self.entries.len().to_string())]);
-                if li_ui_kit::widgets::selection(ui, &installed, self.tab == Tab::Installed, li_ui_kit::widgets::SelectionStyle::Pill, None).clicked() {
-                    self.tab = Tab::Installed;
-                }
-                if widgets::pill_tab(ui, "Browse", self.tab == Tab::Browse).clicked() {
-                    self.tab = Tab::Browse;
+                let tabs = [Tab::Installed, Tab::Browse];
+                if let Some(i) = li_ui_kit::widgets::segmented_bar(ui, &[(&installed, ""), (tl!("Browse"), "")], usize::from(self.tab == Tab::Browse)) {
+                    self.tab = tabs[i];
                 }
                 if self.tab == Tab::Installed {
+                    let hint = tl!("Search installed models");
+                    ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(hint).desired_width(220.0)).on_hover_text(hint);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if widgets::secondary_button(ui, "Open models folder", 0.0).clicked() {
                             ui.ctx().open_url(egui::OpenUrl::new_tab(format!("file://{}", settings.model_dir().display())));
                         }
-                        let groups = [(GroupBy::Size, tl!("Size")), (GroupBy::Licence, tl!("Licence")), (GroupBy::Job, tl!("Job"))];
-                        for (g, label) in groups {
-                            if widgets::pill_tab(ui, label, self.group == g).clicked() {
-                                self.group = g;
-                            }
+                        let groups = [GroupBy::Job, GroupBy::Licence, GroupBy::Size];
+                        let items = [(tl!("Job"), ""), (tl!("Licence"), ""), (tl!("Size"), "")];
+                        if let Some(i) = li_ui_kit::widgets::segmented_bar(ui, &items, groups.iter().position(|&g| g == self.group).unwrap_or(0)) {
+                            self.group = groups[i];
                         }
                         ui.label(RichText::new(tl!("Group by")).color(t.text_dim));
                     });
@@ -340,8 +342,8 @@ impl Library {
             let h = full.y - footer;
             ui.allocate_ui_with_layout(vec2(side, h), egui::Layout::top_down(egui::Align::LEFT), |ui| {
                 ui.painter().rect_filled(ui.max_rect(), 0.0, t.dock);
-                egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 12)).show(ui, |ui| {
-                    ui.set_width(side - 20.0);
+                egui::Frame::new().inner_margin(egui::Margin::same(12)).show(ui, |ui| {
+                    ui.set_width(side - 24.0);
                     self.filters(ui, t);
                 });
             });
@@ -431,6 +433,7 @@ impl Library {
             .iter()
             .filter(|e| self.show_uncleared || cleared(&e.verdict))
             .filter(|e| self.job.is_none_or(|j| e.jobs.contains(&j)))
+            .filter(|e| self.search.trim().is_empty() || e.title.to_lowercase().contains(&self.search.trim().to_lowercase()))
             .cloned()
             .collect();
         if shown.is_empty() {
@@ -500,21 +503,21 @@ impl Library {
             Some(first) => li_i18n::fmt(tl!("same files as {job}"), &[("job", first.label())]),
             None => e.detail.clone(),
         };
+        let [licence_x, disk_x, vram_x] = column_x(ui);
         let r = ui
             .horizontal(|ui| {
                 let (chevron, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
                 li_ui_kit::icons::paint(ui, chevron, if open { "chevron-down" } else { "chevron-right" }, 13.0, t.text_faint);
                 ui.vertical(|ui| {
-                    ui.set_width((ui.available_width() - 330.0).max(160.0));
+                    ui.set_width((licence_x - ui.cursor().left() - ui.spacing().item_spacing.x).max(80.0));
                     ui.add(egui::Label::new(RichText::new(&e.title).strong().color(t.text)).truncate());
                     ui.add(egui::Label::new(RichText::new(&detail).size(11.0).color(t.text_dim)).truncate());
                 });
-                // Fixed column widths keep the licence, disk and memory columns aligned with
-                // column_titles.
-                let chip = licence_chip(ui, &e.verdict);
-                ui.add_space((232.0 - chip.rect.width()).max(0.0));
-                let size = ui.label(RichText::new(disk).color(t.text_dim));
-                ui.add_space((70.0 - size.rect.width()).max(0.0));
+                skip_to(ui, licence_x);
+                licence_chip(ui, &e.verdict);
+                skip_to(ui, disk_x);
+                ui.label(RichText::new(disk).color(t.text_dim));
+                skip_to(ui, vram_x);
                 ui.label(RichText::new(vram).color(t.text_dim));
             })
             .response
@@ -600,18 +603,31 @@ impl Library {
 }
 
 /// The row of column titles above the groups, at the widths each row's columns take.
+/// Where the licence, disk and VRAM columns start, measured from the list's right edge so the
+/// titles and every row put them at the same x.
+fn column_x(ui: &egui::Ui) -> [f32; 3] {
+    let vram = ui.max_rect().right() - 76.0;
+    let disk = vram - 74.0;
+    [disk - 240.0, disk, vram]
+}
+
+/// Moves a horizontal layout's cursor to `x`, unless it is already past it.
+fn skip_to(ui: &mut egui::Ui, x: f32) {
+    ui.add_space((x - ui.cursor().left()).max(0.0));
+}
+
 fn column_titles(ui: &mut egui::Ui, t: &Tokens) {
     let title = |s: &str| RichText::new(s).size(11.0).strong().color(t.text_dim);
+    let [licence_x, disk_x, vram_x] = column_x(ui);
     ui.horizontal(|ui| {
-        ui.add_space(16.0);
-        ui.vertical(|ui| {
-            ui.set_width((ui.available_width() - 330.0).max(160.0));
-            ui.label(title(tl!("Model")));
-        });
-        let licence = ui.label(title(tl!("Licence")));
-        ui.add_space((232.0 - licence.rect.width()).max(0.0));
-        let disk = ui.label(title(tl!("Disk")));
-        ui.add_space((70.0 - disk.rect.width()).max(0.0));
+        // Past the rows' chevron.
+        ui.add_space(16.0 + ui.spacing().item_spacing.x);
+        ui.label(title(tl!("Model")));
+        skip_to(ui, licence_x);
+        ui.label(title(tl!("Licence")));
+        skip_to(ui, disk_x);
+        ui.label(title(tl!("Disk")));
+        skip_to(ui, vram_x);
         ui.label(title(tl!("VRAM need")));
     });
 }
