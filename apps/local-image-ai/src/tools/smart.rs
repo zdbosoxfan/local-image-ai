@@ -45,7 +45,7 @@ impl SmartSelect {
         }
     }
 
-    /// Applies a finished search; runs every frame whichever tool is active.
+    /// Applies a finished search; runs every frame the canvas passes pointer input to the tools.
     pub(super) fn poll(&mut self, doc: &mut Document) {
         let Some(pending) = &self.pending else { return };
         match pending.result.try_recv() {

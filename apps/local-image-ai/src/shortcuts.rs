@@ -10,14 +10,12 @@ use li_ui_kit::widgets::{self, SelectionStyle};
 
 use crate::app::{App, Finished};
 use crate::io::SaveMode;
-use crate::tools::ToolKind;
 
 const SHEET: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Slash);
 const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
 const SAVE_OTHER: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::S);
 const UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
 const REDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
-const DESELECT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::D);
 
 fn sheet_id() -> Id {
     Id::new("local-image-ai-shortcuts")
@@ -45,6 +43,8 @@ pub fn handle(ctx: &egui::Context, app: &mut App) {
     }
     if sheet_open(ctx) {
         sheet(ctx, app.state.settings.save);
+        // The canvas reads keys later in the frame; none reach it behind the sheet.
+        ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Key { .. })));
         return;
     }
     // While a widget has focus, letters, Enter and undo belong to it. Enter runs a job from that
@@ -61,25 +61,10 @@ pub fn handle(ctx: &egui::Context, app: &mut App) {
         } else if chord(UNDO) {
             open.doc.undo();
         }
-        if chord(DESELECT) || pressed(Modifiers::NONE, Key::Escape) {
-            open.doc.clear_mask();
-        }
     }
+    // Esc and Ctrl+D belong to the selection tools, which know whether a polygon is open.
     let offered = app.jobs.get_mut(app.state.job).tools();
-    let lasso_mode = if app.state.tools.active == ToolKind::Lasso { ToolKind::Polygon } else { ToolKind::Lasso };
-    // Alt is held to subtract while painting, and a plain key also matches with Alt held.
-    let picked = if ctx.input(|i| i.modifiers.alt) {
-        None
-    } else if pressed(Modifiers::SHIFT, Key::L) {
-        Some(lasso_mode)
-    } else {
-        [(Key::B, ToolKind::Brush), (Key::L, ToolKind::Lasso), (Key::M, ToolKind::Rectangle), (Key::W, ToolKind::SmartSelect)]
-            .into_iter()
-            .find_map(|(key, tool)| pressed(Modifiers::NONE, key).then_some(tool))
-    };
-    if let Some(tool) = picked.filter(|tool| offered.contains(tool)) {
-        app.state.tools.active = tool;
-    }
+    app.state.tools.pick(ctx, offered);
 }
 
 fn other(mode: SaveMode) -> SaveMode {

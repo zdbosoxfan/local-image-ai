@@ -77,10 +77,10 @@ impl Tools {
         self
     }
 
-    /// The selection keys of the shortcut sheet (Photoshop and Affinity): B, L, Shift+L, M and W
-    /// pick a tool among `offered`, the active job's; [ and ] resize the brush by 10%; Esc and
-    /// Ctrl+D clear the selection; Ctrl+Shift+I inverts it. While a polygon is open, Enter closes
-    /// it, Backspace takes back its last point and Esc drops it.
+    /// The selection keys of the shortcut sheet (Photoshop and Affinity): the tool keys of
+    /// [`Self::pick`]; [ and ] resize the brush by 10%; Esc and Ctrl+D clear the selection;
+    /// Ctrl+Shift+I inverts it. While a polygon is open, Enter closes it, Backspace takes back its
+    /// last point and Esc drops it.
     pub fn keys(&mut self, ctx: &egui::Context, offered: &[ToolKind], doc: &mut Document) {
         if ctx.egui_wants_keyboard_input() {
             return;
@@ -112,6 +112,17 @@ impl Tools {
         if pressed(Modifiers::NONE, Key::CloseBracket) {
             self.brush.resize(true);
         }
+        self.pick(ctx, offered);
+    }
+
+    /// B, L, Shift+L, M and W pick a tool among `offered`, the active job's, with or without an
+    /// image open.
+    pub fn pick(&mut self, ctx: &egui::Context, offered: &[ToolKind]) {
+        // Alt is held to subtract while painting, and a plain key also matches with Alt held.
+        if ctx.input(|i| i.modifiers.alt) {
+            return;
+        }
+        let pressed = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
         // Shift+L flips between the two lasso modes, as in Photoshop.
         let other_lasso = if self.active == ToolKind::Lasso { ToolKind::Polygon } else { ToolKind::Lasso };
         for (modifiers, key, kind) in [

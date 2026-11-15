@@ -61,3 +61,26 @@ fn selection_keys_reach_the_tools_in_the_app() {
     h.run();
     assert!(h.state().state.docs[0].doc.working_mask().data.iter().all(|&v| v == 0), "Esc clears the selection");
 }
+
+#[test]
+fn esc_drops_an_open_polygon_before_it_clears_the_selection() {
+    let mut h = Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(|cc| App::new(cc));
+    let image = Image::from_u8(300, 200, ChannelLayout::Rgb, vec![120; 300 * 200 * 3]).unwrap();
+    let state = &mut h.state_mut().state;
+    state.add_doc("synthetic.tif".into(), None, image).unwrap();
+    state.doc_mut().unwrap().doc.paint_mask(10, 10, li_ai_doc::Mask::filled(20, 20, 255)).unwrap();
+    state.tools.active = ToolKind::Polygon;
+    h.run();
+    let selected = |h: &Harness<'_, App>| h.state().state.docs[0].doc.working_mask().data.contains(&255);
+
+    h.drag_at(egui::pos2(700.0, 450.0));
+    h.step();
+    h.drop_at(egui::pos2(700.0, 450.0));
+    h.run();
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(selected(&h), "the first Esc drops the open polygon");
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!selected(&h), "the next Esc clears the selection");
+}
