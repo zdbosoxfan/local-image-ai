@@ -840,32 +840,7 @@ fn remove_button(ui: &mut egui::Ui) -> bool {
 
 // Removing models
 
-/// What a confirmed removal takes out.
-#[derive(Clone, Debug)]
-pub enum RemoveTarget {
-    /// An on-device CPU model.
-    Seg(&'static li_seg::ModelSpec),
-    /// Curated presets' verified files (by preset id; files other installed presets use stay).
-    Presets(Vec<String>),
-    /// One file ComfyUI lists (an installed model or LoRA), from the model folder.
-    Listed { folders: Vec<&'static str>, name: String },
-}
-
-impl RemoveTarget {
-    fn key(&self) -> String {
-        match self {
-            RemoveTarget::Seg(s) => format!("seg:{}", s.id),
-            RemoveTarget::Presets(ids) => ids.join("+"),
-            RemoveTarget::Listed { name, .. } => format!("file:{name}"),
-        }
-    }
-}
-
-/// The catalogue presets `ids` names, and every other one (those may hold shared files back).
-fn split_presets(ids: &[String]) -> (Vec<&'static catalog::Preset>, Vec<catalog::Preset>) {
-    let all = catalog::presets();
-    (all.iter().filter(|p| ids.contains(&p.id())).collect(), all.iter().filter(|p| !ids.contains(&p.id())).cloned().collect())
-}
+pub use li_ai_ui::Removal as RemoveTarget;
 
 /// A removal waiting for the user's confirmation.
 #[derive(Clone, Debug)]
@@ -901,24 +876,7 @@ pub fn plan_removal(mut what: String, target: RemoveTarget) -> RemoveAsk {
             what = shared.iter().map(|s| s.label).collect::<Vec<_>>().join(" / ");
         }
     }
-    let model_dir = AiSettings::load().model_dir();
-    let (bytes, kept) = match &target {
-        RemoveTarget::Seg(spec) => (li_seg::installed_bytes(&photocraft_engine::seg::models_dir(), spec).unwrap_or(0), Vec::new()),
-        RemoveTarget::Presets(ids) => {
-            let (these, others) = split_presets(ids);
-            let mut files = BTreeMap::new();
-            let mut kept = Vec::new();
-            for p in these {
-                let plan = li_ai::download::removal_plan(&model_dir, p, &others);
-                files.extend(plan.remove);
-                kept.extend(plan.shared.into_iter().filter(|n| !kept.contains(n)).collect::<Vec<_>>());
-            }
-            (files.values().sum(), kept)
-        }
-        RemoveTarget::Listed { folders, name } => {
-            (li_ai::download::listed_file(&model_dir, folders, name).and_then(|p| std::fs::metadata(p).ok()).map_or(0, |m| m.len()), Vec::new())
-        }
-    };
+    let (bytes, kept) = li_ai_ui::removal::plan(&target);
     RemoveAsk { what, bytes, kept, target }
 }
 
@@ -940,23 +898,7 @@ fn remove_now(ask: RemoveAsk) {
     let lang = li_i18n::current();
     let _ = std::thread::Builder::new().name("model-remove".into()).spawn(move || {
         li_i18n::set_current(lang);
-        let model_dir = AiSettings::load().model_dir();
-        let r: anyhow::Result<(u64, Vec<String>)> = match &ask.target {
-            RemoveTarget::Seg(spec) => li_seg::remove_bundle_with(&photocraft_engine::seg::models_dir(), spec, &dispose).map(|b| (b, Vec::new())),
-            RemoveTarget::Presets(ids) => {
-                let (these, others) = split_presets(ids);
-                these.into_iter().try_fold((0u64, Vec::<String>::new()), |(freed, mut kept), p| {
-                    let r = li_ai::download::remove_preset(&model_dir, p, &others, &dispose)?;
-                    for n in r.shared.into_iter().chain(r.mismatched) {
-                        if !kept.contains(&n) {
-                            kept.push(n);
-                        }
-                    }
-                    Ok((freed + r.freed, kept))
-                })
-            }
-            RemoveTarget::Listed { folders, name } => li_ai::download::remove_listed_file(&model_dir, folders, name, &dispose).map(|b| (b, Vec::new())),
-        };
+        let r = li_ai_ui::removal::remove(&ask.target, &dispose);
         let note = match r {
             Ok((freed, kept)) => {
                 let mut m = li_i18n::fmt(tl!("Removed {name} ({size} freed)"), &[("name", &ask.what), ("size", &li_ai::download::human_bytes(freed))]);

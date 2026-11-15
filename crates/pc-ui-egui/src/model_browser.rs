@@ -41,10 +41,6 @@ impl li_ai_ui::Services for AiServices {
     }
 
     fn ask_remove(&self, what: String, target: li_ai_ui::Removal) {
-        let target = match target {
-            li_ai_ui::Removal::Presets(ids) => crate::ai_ui::RemoveTarget::Presets(ids),
-            li_ai_ui::Removal::Listed { folders, name } => crate::ai_ui::RemoveTarget::Listed { folders, name },
-        };
         crate::ai_ui::ask_remove(what, target);
     }
 

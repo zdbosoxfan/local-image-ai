@@ -9,7 +9,10 @@
 extern crate li_i18n;
 
 pub mod model_browser;
+pub mod removal;
 mod widgets;
+
+pub use removal::Removal;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
@@ -48,15 +51,6 @@ impl EngineStatus {
     pub fn any_ready(&self) -> bool {
         self.connected && self.presets.values().any(Result::is_ok)
     }
-}
-
-/// What removing an installed model takes out of the model folder.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Removal {
-    /// Curated presets' verified files, by preset id (files other installed presets use stay).
-    Presets(Vec<String>),
-    /// One file ComfyUI lists (a model or a LoRA), looked up in these folders.
-    Listed { folders: Vec<&'static str>, name: String },
 }
 
 /// What the panels need from the app that runs them, from the UI thread and from workers.

@@ -3747,6 +3747,7 @@ dependencies = [
  "image",
  "li-ai",
  "li-i18n",
+ "li-seg",
  "li-ui-kit",
  "lightcraft-sysmem",
  "log",
