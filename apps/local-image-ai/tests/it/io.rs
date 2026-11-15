@@ -38,9 +38,9 @@ fn gradient(width: u32, height: u32) -> Vec<u16> {
     (0..width * height * 3).map(|i| (i * 211 % 65_536) as u16).collect()
 }
 
-/// A 16-bit RGB TIFF as Photoshop writes one: ICC, XMP, an EXIF directory with a copyright, and
-/// IPTC-NAA stored as LONGs.
-fn camera_tiff(width: u32, height: u32) -> Vec<u8> {
+/// A 16-bit RGB TIFF as Photoshop writes one: ICC, XMP, an EXIF directory with a copyright,
+/// IPTC-NAA stored as LONGs, and `extra` tags.
+fn camera_tiff(width: u32, height: u32, extra: &[(u16, Value)]) -> Vec<u8> {
     let pixels: Vec<u8> = gradient(width, height).iter().flat_map(|v| v.to_le_bytes()).collect();
     let iptc = IIM.chunks(4).map(|c| u32::from_le_bytes([c[0], *c.get(1).unwrap_or(&0), *c.get(2).unwrap_or(&0), *c.get(3).unwrap_or(&0)])).collect();
     let mut ifd = IfdBuilder::new()
@@ -54,6 +54,9 @@ fn camera_tiff(width: u32, height: u32) -> Vec<u8> {
         .with(tags::ICC_PROFILE, Value::Undefined(icc()))
         .with(tags::XMP, Value::Byte(XMP.as_bytes().to_vec()))
         .with(tags::IPTC_NAA, Value::Long(iptc));
+    for (tag, value) in extra {
+        ifd.set(*tag, value.clone());
+    }
     ifd.set_child(tags::EXIF_IFD, IfdBuilder::new().with(42032, Value::Ascii("Synthetic Studio".into())));
     ifd.set_image(ImageData::Strips { rows_per_strip: height, strips: vec![pixels] });
     TiffWriter::new(ByteOrder::Little, false).write(&[ifd]).unwrap()
@@ -84,7 +87,7 @@ fn decode(path: &Path) -> Image {
 fn a_16_bit_tiff_copy_changes_only_masked_pixels_and_keeps_icc_exif_iptc_and_xmp() {
     let dir = temp_dir("tiff");
     let original = dir.join("patio.tif");
-    let bytes = camera_tiff(32, 24);
+    let bytes = camera_tiff(32, 24, &[]);
     std::fs::write(&original, &bytes).unwrap();
     let mut state = AppState::new(Settings::default());
     open_with_result(&mut state, &original, (10, 6), JobKind::Remove);
@@ -110,6 +113,26 @@ fn a_16_bit_tiff_copy_changes_only_masked_pixels_and_keeps_icc_exif_iptc_and_xmp
     let mut open = state.docs.pop().unwrap();
     open.path = Some(copy);
     assert_eq!(io::save(&open, SaveMode::Copy, false).unwrap(), dir.join("patio-ai-2.tif"), "a copy of a copy is numbered");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_saved_layered_tiff_drops_photoshop_layers_and_thumbnail_that_show_the_unedited_photo() {
+    let dir = temp_dir("layered");
+    let original = dir.join("kitchen.tif");
+    let mut resources = b"8BIM\x04\x0c\0\0\0\0\0\x0aunedited!!".to_vec();
+    resources.extend_from_slice(b"8BIM\x03\xed\0\0\0\0\0\x02kp");
+    let layered = [(34377, Value::Undefined(resources)), (37724, Value::Undefined(b"Adobe Photoshop Document Data Block\0unedited".to_vec()))];
+    std::fs::write(&original, camera_tiff(32, 24, &layered)).unwrap();
+    let mut state = AppState::new(Settings::default());
+    open_with_result(&mut state, &original, (10, 6), JobKind::Remove);
+    assert!(state.doc().unwrap().doc.base().meta.photoshop_layers.is_some(), "the test file is read as layered");
+
+    let saved = decode(&io::save(state.doc().unwrap(), SaveMode::Copy, false).unwrap());
+    assert_eq!(saved.meta.photoshop_layers, None);
+    let resources = saved.meta.photoshop_resources.expect("other resources stay");
+    assert!(!resources.windows(8).any(|w| w == b"unedited"), "the Photoshop thumbnail is gone");
+    assert!(resources.windows(2).any(|w| w == b"kp") && resources.windows(IIM.len()).any(|w| w == IIM), "the rest is kept");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -154,7 +177,7 @@ fn a_jpeg_copy_keeps_its_iptc_exif_icc_and_xmp_and_can_disclose_ai_use() {
 fn raw_files_are_refused_with_a_pointer_to_capture_one() {
     let dir = temp_dir("raw");
     let named = dir.join("frame.nef");
-    std::fs::write(&named, camera_tiff(4, 4)).unwrap();
+    std::fs::write(&named, camera_tiff(4, 4, &[])).unwrap();
     let detected = dir.join("frame.tif");
     std::fs::write(&detected, b"IIRO\x08\0\0\0").unwrap();
     for path in [named, detected] {

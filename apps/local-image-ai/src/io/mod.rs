@@ -79,9 +79,13 @@ fn save_with(open: &OpenDoc, mode: SaveMode, disclose_ai: bool, trash: impl FnOn
 
 fn encode(open: &OpenDoc, format: Format, disclose_ai: bool) -> anyhow::Result<Vec<u8>> {
     let mut image = open.doc.flatten();
+    // Thumbnails and Photoshop's layers would still show what was removed.
     if let Some(exif) = &mut image.meta.exif {
-        // The EXIF thumbnail would still show what was removed.
         lightcraft_tiff::exif::drop_thumbnail(exif);
+    }
+    image.meta.photoshop_layers = None;
+    if let Some(resources) = &mut image.meta.photoshop_resources {
+        *resources = lightcraft_meta::without_photoshop_previews(resources);
     }
     if disclose_ai && let Some(source) = metadata::ai_source(open) {
         image.meta.xmp = Some(metadata::disclose(image.meta.xmp.as_deref(), source)?);

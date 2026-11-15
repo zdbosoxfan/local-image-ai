@@ -16,7 +16,7 @@
 mod container;
 mod psd;
 mod tiff_replace;
-pub use tiff_replace::preserve_tiff_metadata;
+pub use tiff_replace::{preserve_tiff_metadata, without_photoshop_previews};
 pub mod cr3;
 mod datetime;
 mod dji;

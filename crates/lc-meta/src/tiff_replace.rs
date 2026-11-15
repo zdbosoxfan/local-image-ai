@@ -107,9 +107,10 @@ fn metadata(ifd: &Ifd) -> IfdBuilder {
     out
 }
 
-// Resource 34377 also holds IPTC, ICC and XMP. Remove stale previews/layer bookkeeping
-// from its framed resource stream, preserving other records and any opaque trailing bytes.
-fn without_photoshop_previews(mut bytes: &[u8]) -> Vec<u8> {
+/// A Photoshop resource stream (TIFF tag 34377, JPEG APP13) without the thumbnails and layer
+/// bookkeeping that describe the image before an edit. Other records, such as IPTC, ICC and XMP,
+/// and any opaque trailing bytes are kept.
+pub fn without_photoshop_previews(mut bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     while bytes.len() >= 12 {
         let little = &bytes[..4] == b"MIB8";
