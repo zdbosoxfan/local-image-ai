@@ -6,7 +6,6 @@
 
 use anyhow::Context;
 use lightcraft_meta::MergeRules;
-use lightcraft_tiff::{Tiff, Value, tags};
 use photocraft_codecs::{Format, Metadata};
 
 use crate::app::OpenDoc;
@@ -24,7 +23,7 @@ pub(super) fn keep_iptc(format: Format, file: &[u8], meta: &mut Metadata) {
         Format::Jpeg => meta.photoshop_resources = jpeg_resources(file),
         Format::Tiff => {
             let resources = meta.photoshop_resources.get_or_insert_default();
-            if let Some(iim) = tiff_iptc(file).filter(|_| !has_resource(resources, IPTC_RESOURCE)) {
+            if let Some(iim) = lightcraft_meta::embedded(file).iptc.filter(|_| !has_resource(resources, IPTC_RESOURCE)) {
                 push_resource(resources, IPTC_RESOURCE, &iim);
             }
             if resources.is_empty() {
@@ -35,7 +34,8 @@ pub(super) fn keep_iptc(format: Format, file: &[u8], meta: &mut Metadata) {
     }
 }
 
-/// The APP13 Photoshop resources of a JPEG, joined across segments.
+/// The APP13 Photoshop resources of a JPEG, joined across segments. All of them, not only the
+/// IPTC that [`lightcraft_meta::jpeg_segments`] picks out, so saving keeps the other records.
 fn jpeg_resources(file: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     for (marker, payload) in jpeg_segments(file) {
@@ -57,15 +57,6 @@ fn jpeg_segments(file: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
         let payload = file.get(at + 4..end)?;
         at = end;
         Some((header[1], payload))
-    })
-}
-
-fn tiff_iptc(file: &[u8]) -> Option<Vec<u8>> {
-    let tiff = Tiff::parse(file).ok()?;
-    // Photoshop stores IPTC-NAA as LONG, so other types are taken as their bytes in the file.
-    Some(match tiff.ifds.first()?.value(tags::IPTC_NAA)? {
-        Value::Byte(bytes) | Value::Undefined(bytes) => bytes.clone(),
-        other => lightcraft_tiff::writer::encode(tiff.order, other),
     })
 }
 
