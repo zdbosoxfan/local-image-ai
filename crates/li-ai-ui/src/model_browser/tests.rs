@@ -147,3 +147,50 @@ fn ds2_restoration_cards_supersede_pending_catalogue_fetch() {
     h.run_steps(2);
     assert!(h.get_all_by_label("FBCNN · JPEG cleanup").count() > 0);
 }
+
+#[test]
+fn downloads_list_running_paused_and_failed_installs_and_pause_keeps_the_job_resumable() {
+    let again = || {
+        Some(install::Again {
+            item: Item { title: "Klein".into(), ..Default::default() },
+            plan: Plan {
+                files: vec![browser::PlannedFile {
+                    name: "klein.safetensors".into(),
+                    folder: "diffusion_models".into(),
+                    url: String::new(),
+                    bytes: 10,
+                    sha256: String::new(),
+                }],
+                ..Default::default()
+            },
+            template: None,
+        })
+    };
+    let running = InstallRun { done: 4, total: 10, again: again(), ..Default::default() };
+    let paused = InstallRun { done: 4, total: 10, finished: true, paused: true, error: Some("Cancelled".into()), again: again(), ..Default::default() };
+    let failed = InstallRun { finished: true, error: Some("checksum".into()), again: again(), ..Default::default() };
+    let done = InstallRun { finished: true, again: again(), ..Default::default() };
+    let ctl = running.ctl.clone();
+    with(|s| {
+        *s = State::default();
+        for (id, run) in [("a", running), ("b", paused), ("c", failed), ("d", done)] {
+            s.installs.insert(id.into(), Arc::new(Mutex::new(run)));
+        }
+    });
+    let mut states: Vec<(String, DownloadState)> = downloads().into_iter().map(|d| (d.id, d.state)).collect();
+    states.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        states,
+        [
+            ("a".into(), DownloadState::Running { rate: None, resumed_at: 0 }),
+            ("b".into(), DownloadState::Paused),
+            ("c".into(), DownloadState::Failed("checksum".into()))
+        ],
+        "a finished install drops off"
+    );
+    pause("a");
+    assert!(ctl.is_paused() && ctl.is_cancelled());
+    cancel("c");
+    assert_eq!(downloads().len(), 2);
+    with(|s| *s = State::default());
+}

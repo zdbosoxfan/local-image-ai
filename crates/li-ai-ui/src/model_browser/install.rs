@@ -7,7 +7,7 @@ use std::cell::RefCell;
 #[cfg(any(test, feature = "test-support"))]
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::{Color32, RichText};
 use li_ai::browser::{self, CatalogFile, HttpNet, Item, Plan};
@@ -31,6 +31,120 @@ pub(super) struct InstallRun {
     pub(super) note: Option<String>,
     /// The installed template model, for "Set up and test".
     pub(super) setup: Option<String>,
+    /// What it installs, to start it again.
+    pub(super) again: Option<Again>,
+    /// When the first bytes arrived and how many there were then, for its speed.
+    pub(super) began: Option<(Instant, u64)>,
+    /// The bytes a paused run had when this one continued it.
+    pub(super) resumed_at: u64,
+    /// It stopped on Pause, keeping its partial files.
+    pub(super) paused: bool,
+}
+
+#[derive(Clone)]
+pub(super) struct Again {
+    pub(super) item: Item,
+    pub(super) plan: Plan,
+    pub(super) template: Option<Value>,
+}
+
+/// How far an install the browser started has got.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DownloadState {
+    /// Bytes per second over the run so far, and the bytes it continued from.
+    Running {
+        rate: Option<f64>,
+        resumed_at: u64,
+    },
+    Paused,
+    Failed(String),
+}
+
+/// An install the browser started, as the model library lists it.
+#[derive(Clone, Debug)]
+pub struct Download {
+    pub id: String,
+    pub title: String,
+    pub done: u64,
+    pub total: u64,
+    pub state: DownloadState,
+    /// The strictest licence verdict among its files.
+    pub verdict: li_ai::licence::ClientUse,
+}
+
+/// The installs that are running, paused or failed, oldest first.
+pub fn downloads() -> Vec<Download> {
+    with(|s| {
+        let mut list: Vec<Download> = s
+            .installs
+            .iter()
+            .filter_map(|(id, run)| {
+                let run = run.lock().ok()?;
+                let again = run.again.as_ref()?;
+                let state = match (run.finished, run.paused, &run.error) {
+                    (false, _, _) => DownloadState::Running {
+                        rate: run.began.and_then(|(at, from)| {
+                            let secs = at.elapsed().as_secs_f64();
+                            (secs >= 1.0).then(|| run.done.saturating_sub(from) as f64 / secs)
+                        }),
+                        resumed_at: run.resumed_at,
+                    },
+                    (true, true, _) => DownloadState::Paused,
+                    (true, false, Some(e)) => DownloadState::Failed(e.clone()),
+                    (true, false, None) => return None,
+                };
+                let files = again.plan.files.iter().map(|f| li_ai::family::FileSpec {
+                    name: f.name.clone(),
+                    sha256: f.sha256.clone(),
+                    bytes: f.bytes,
+                    ..Default::default()
+                });
+                let verdict =
+                    files.map(|f| li_ai::licence::client_use(&f, None)).max_by_key(|v| v.strictness()).unwrap_or(li_ai::licence::ClientUse::Unreviewed);
+                Some(Download { id: id.clone(), title: again.item.title.clone(), done: run.done, total: run.total, state, verdict })
+            })
+            .collect();
+        list.sort_by(|a, b| a.title.cmp(&b.title));
+        list
+    })
+}
+
+/// Stops a running install, keeping what it downloaded for [`resume`].
+pub fn pause(id: &str) {
+    with(|s| {
+        if let Some(run) = s.installs.get(id).and_then(|r| r.lock().ok()) {
+            run.ctl.pause();
+        }
+    });
+}
+
+/// Starts a paused or failed install again; a paused one continues where it stopped.
+pub fn resume(id: &str) {
+    with(|s| {
+        let Some((again, done, paused)) = s.installs.get(id).and_then(|r| r.lock().ok().and_then(|r| Some((r.again.clone()?, r.done, r.paused)))) else {
+            return;
+        };
+        let run = start_install(again.item, again.plan, again.template, &AiSettings::load(), std::thread::Builder::spawn);
+        if paused && let Ok(mut r) = run.lock() {
+            r.resumed_at = done;
+        }
+        s.installs.insert(id.to_owned(), run);
+    });
+}
+
+/// Stops an install and forgets it; a paused one's kept files are thrown away.
+pub fn cancel(id: &str) {
+    let Some(run) = with(|s| s.installs.remove(id)) else { return };
+    let Ok(run) = run.lock() else { return };
+    run.ctl.cancel();
+    if let (true, Some(again)) = (run.paused, &run.again) {
+        let dir = AiSettings::load().model_dir();
+        for f in &again.plan.files {
+            if let Err(e) = li_ai::download::discard_partial(&dir.join(&f.folder).join(&f.name)) {
+                log::warn!("Could not discard the paused download of {}: {e:#}", f.name);
+            }
+        }
+    }
 }
 
 /// What installing a card downloads.
@@ -183,7 +297,8 @@ fn start_plan(item: Item, variant: Option<String>, extras: Vec<String>, spawn: S
 }
 
 fn start_install(item: Item, plan: Plan, template: Option<Value>, settings: &AiSettings, spawn: Spawn) -> Arc<Mutex<InstallRun>> {
-    let run = Arc::new(Mutex::new(InstallRun { total: plan.total(), ..Default::default() }));
+    let again = Again { item: item.clone(), plan: plan.clone(), template: template.clone() };
+    let run = Arc::new(Mutex::new(InstallRun { total: plan.total(), again: Some(again), ..Default::default() }));
     // A template whose files the server already has needs no download, on any server.
     let nothing_to_download = template.is_some() && plan.files.is_empty();
     if settings.is_remote() && !nothing_to_download {
@@ -204,6 +319,7 @@ fn start_install(item: Item, plan: Plan, template: Option<Value>, settings: &AiS
         let ctl = r.lock().map(|x| x.ctl.clone()).unwrap_or_default();
         let progress = |done: u64, total: u64, file: &str| {
             if let Ok(mut x) = r.lock() {
+                x.began.get_or_insert((Instant::now(), done));
                 x.done = done;
                 x.total = total;
                 x.file = file.to_owned();
@@ -221,6 +337,7 @@ fn start_install(item: Item, plan: Plan, template: Option<Value>, settings: &AiS
         });
         if let Ok(mut x) = r.lock() {
             x.finished = true;
+            x.paused = ctl.is_paused();
             match result {
                 Ok(setup) => {
                     x.note = setup.is_some().then(|| li_i18n::fmt(tl!("Set up “{name}” to run through its official template"), &[("name", &item.title)]));

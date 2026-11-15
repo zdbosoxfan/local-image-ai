@@ -1,0 +1,673 @@
+//! Local Image AI's model library: the models on this computer grouped by the job they do, each
+//! with its licence line, disk size and GPU memory need, the downloads in progress, and the
+//! shared model browser as a second tab. It reads the model folder and never goes online itself.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use egui::{RichText, Sense, vec2};
+use li_ai::AiSettings;
+use li_ai::catalog::{self, Origin};
+use li_ai::licence::ClientUse;
+use li_ui_kit::theme::Tokens;
+
+use crate::model_browser::{self, DownloadState};
+use crate::{Removal, widgets};
+
+/// The model families Local Image AI shows; the others stay hidden.
+pub const FAMILIES: &[&str] = &["flux2-klein", "flux3-klein", "flux2", "krea2", "moss-image", "qwen-edit", "seedvr2", "realplksr", "bsrgan"];
+
+/// The jobs a model can do, in the app's workspace order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Job {
+    Remove,
+    Cutout,
+    Generate,
+    Edit,
+    Upscale,
+}
+
+impl Job {
+    pub const ALL: [Job; 5] = [Job::Remove, Job::Cutout, Job::Generate, Job::Edit, Job::Upscale];
+
+    fn label(self) -> &'static str {
+        match self {
+            Job::Remove => tl!("Remove"),
+            Job::Cutout => tl!("Cutout"),
+            Job::Generate => tl!("Generate"),
+            Job::Edit => tl!("Edit"),
+            Job::Upscale => tl!("Upscale"),
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Job::Remove => "eraser",
+            Job::Cutout => "scissors",
+            Job::Generate => "sparkles",
+            Job::Edit => "wand",
+            Job::Upscale => "maximize-2",
+        }
+    }
+}
+
+/// One installed model.
+#[derive(Clone, Debug)]
+struct Entry {
+    key: String,
+    title: String,
+    detail: String,
+    /// The jobs it does, the one it is listed under first.
+    jobs: Vec<Job>,
+    verdict: ClientUse,
+    licence_url: Option<String>,
+    disk: u64,
+    /// GPU memory it needs in GB; `None` runs on the CPU.
+    vram: Option<u32>,
+    folder: PathBuf,
+    removal: Removal,
+}
+
+/// The models installed in `model_dir` (ComfyUI's folders) and `on_device_dir` (CPU models).
+fn scan(model_dir: &Path, on_device_dir: &Path) -> Vec<Entry> {
+    let mut out = Vec::new();
+    for m in catalog::catalog().models.iter().filter(|m| FAMILIES.contains(&m.family.as_str())) {
+        let jobs: Vec<Job> = [(m.inpaint, Job::Remove), (m.text_to_image, Job::Generate), (m.edit, Job::Edit), (m.upscale, Job::Upscale)]
+            .into_iter()
+            .filter_map(|(on, job)| on.then_some(job))
+            .collect();
+        let entry = |files: Vec<(PathBuf, li_ai::family::FileSpec)>, removal: Removal, detail: String| {
+            let verdict = files.iter().map(|(_, f)| li_ai::licence::client_use(f, None)).max_by_key(|v| v.strictness()).unwrap_or(ClientUse::Unreviewed);
+            Entry {
+                key: m.id.key().to_owned(),
+                title: m.label.clone(),
+                detail,
+                jobs: jobs.clone(),
+                verdict,
+                licence_url: Some(m.license_url.clone()).filter(|u| !u.is_empty()),
+                disk: files.iter().filter_map(|(p, _)| std::fs::metadata(p).ok()).map(|meta| meta.len()).sum(),
+                vram: Some(m.vram_gb).filter(|v| *v > 0),
+                folder: files.first().and_then(|(p, _)| p.parent()).unwrap_or(model_dir).to_owned(),
+                removal,
+            }
+        };
+        match m.origin {
+            Origin::Profile => {
+                let presets: Vec<&catalog::Preset> = catalog::presets_for(m.id).filter(|p| li_ai::download::missing_files(model_dir, p).is_empty()).collect();
+                if presets.is_empty() {
+                    continue;
+                }
+                let mut files: Vec<(PathBuf, li_ai::family::FileSpec)> = Vec::new();
+                for f in presets.iter().flat_map(|p| &p.files) {
+                    let path = li_ai::download::target_path(model_dir, f);
+                    if !files.iter().any(|(p, _)| *p == path) {
+                        files.push((path, f.clone()));
+                    }
+                }
+                out.push(entry(files, Removal::Presets(presets.iter().map(|p| p.id()).collect()), m.best_for.clone()));
+            }
+            Origin::Installed => {
+                let Some((folders, name)) = (match m.id.key().split_once(':') {
+                    Some(("ckpt", n)) => Some((vec!["checkpoints"], n)),
+                    Some(("unet", n)) => Some((vec!["diffusion_models", "unet", "unet_gguf"], n)),
+                    _ => None,
+                }) else {
+                    continue;
+                };
+                let Some(path) = li_ai::download::listed_file(model_dir, &folders, name) else { continue };
+                let spec = li_ai::family::FileSpec { name: name.to_owned(), ..Default::default() };
+                let removal = Removal::Listed { folders, name: name.to_owned() };
+                let mut e = entry(vec![(path, spec)], removal, tl!("added by you").to_owned());
+                e.title = name.rsplit('/').next().unwrap_or(name).to_owned();
+                out.push(e);
+            }
+        }
+    }
+    for spec in li_seg::MODELS {
+        let job = match spec.task {
+            li_seg::Task::Subject => Job::Cutout,
+            li_seg::Task::Inpaint => Job::Remove,
+            li_seg::Task::Upscale => Job::Upscale,
+            _ => continue,
+        };
+        let Some(disk) = li_seg::installed_bytes(on_device_dir, spec) else { continue };
+        let verdict =
+            catalog::on_device_files(spec.id).and_then(|f| f.installed.first()).map_or(ClientUse::Unreviewed, |f| li_ai::licence::client_use(f, None));
+        out.push(Entry {
+            key: format!("seg:{}", spec.id),
+            title: spec.label.to_owned(),
+            detail: tl!("runs on the CPU").to_owned(),
+            jobs: vec![job],
+            verdict,
+            licence_url: None,
+            disk,
+            vram: None,
+            folder: on_device_dir.to_owned(),
+            removal: Removal::Seg(spec),
+        });
+    }
+    out
+}
+
+fn cleared(v: &ClientUse) -> bool {
+    matches!(v, ClientUse::Cleared | ClientUse::ClearedUnder { .. } | ClientUse::OwnerAccepted { .. })
+}
+
+fn revenue(usd: u64) -> String {
+    if usd >= 1_000_000 && usd.is_multiple_of(1_000_000) { format!("US${}M", usd / 1_000_000) } else { format!("US${usd}") }
+}
+
+/// The licence line a model carries everywhere: its words, its dot's colour and what it means.
+fn licence_line(v: &ClientUse, t: &Tokens) -> (String, egui::Color32, &'static str) {
+    match v {
+        ClientUse::Cleared => (tl!("Licence: cleared for client work").into(), t.library.pick, tl!("Outputs may go to paying clients")),
+        ClientUse::ClearedUnder { revenue_usd } => (
+            li_i18n::fmt(tl!("Licence: cleared under {revenue} revenue"), &[("revenue", &revenue(*revenue_usd))]),
+            t.warning,
+            tl!("Client work OK below the revenue limit"),
+        ),
+        ClientUse::OwnerAccepted { .. } => (tl!("Licence: owner-accepted").into(), t.text_faint, tl!("Your recorded reading of the licence")),
+        ClientUse::Unreviewed => (tl!("Licence: not cleared for client work").into(), t.danger, tl!("Runs, but keep outputs to personal use")),
+        ClientUse::Barred => (tl!("Licence: barred for client work").into(), t.danger, tl!("Its licence bars client use of outputs")),
+    }
+}
+
+/// The licence chip every list and picker shows for a model: a coloured dot and the licence line
+/// in quiet text, so the words carry the meaning and the colour only marks it.
+pub fn licence_chip(ui: &mut egui::Ui, verdict: &ClientUse) -> egui::Response {
+    let t = Tokens::get(ui.ctx());
+    let (text, dot, meaning) = licence_line(verdict, &t);
+    let galley = ui.painter().layout_no_wrap(text.clone(), li_ui_kit::fonts::medium(10.5), t.text_faint);
+    let (rect, response) = ui.allocate_exact_size(vec2(11.0 + galley.size().x, galley.size().y.max(12.0)), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        ui.painter().circle_filled(egui::pos2(rect.left() + 3.0, rect.center().y), 3.0, dot);
+        ui.painter().galley(egui::pos2(rect.left() + 11.0, rect.center().y - galley.size().y / 2.0), galley, t.text_faint);
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), &text));
+    response.on_hover_text(meaning)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Tab {
+    #[default]
+    Installed,
+    Browse,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum GroupBy {
+    #[default]
+    Job,
+    Licence,
+    Size,
+}
+
+type Slot<T> = Arc<Mutex<Option<T>>>;
+
+/// A removal asked for outside the library (the browser's installed cards), waiting for it.
+static REQUESTED: Mutex<Option<(String, Removal)>> = Mutex::new(None);
+
+/// Moves `target`'s files to the desktop trash the next time the library draws, showing the
+/// outcome there; the trash keeps them restorable.
+pub fn request_delete(what: String, target: Removal) {
+    if let Ok(mut r) = REQUESTED.lock() {
+        *r = Some((what, target));
+    }
+}
+
+/// The library window's state; the app keeps one and calls [`Library::show`] every frame.
+#[derive(Default)]
+pub struct Library {
+    open: bool,
+    tab: Tab,
+    group: GroupBy,
+    /// Only this job's models; `None` lists every job.
+    job: Option<Job>,
+    show_uncleared: bool,
+    show_twice: bool,
+    expanded: Option<String>,
+    entries: Vec<Entry>,
+    scanned: Option<Instant>,
+    deleting: Option<Slot<String>>,
+    note: Option<String>,
+}
+
+impl Library {
+    /// Opens the library on `job`'s models, or on every job.
+    pub fn open(&mut self, job: Option<Job>) {
+        self.open = true;
+        self.tab = Tab::Installed;
+        self.job = job;
+        self.scanned = None;
+    }
+
+    /// Opens the browser's LoRA list for `family`, the base model a panel has selected.
+    pub fn open_loras(&mut self, family: &str) {
+        self.open = true;
+        self.tab = Tab::Browse;
+        model_browser::open_loras(family);
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// The window; call once per frame.
+    pub fn show(&mut self, ctx: &egui::Context) {
+        if !self.open {
+            return;
+        }
+        if self.deleting.is_none()
+            && let Some((what, target)) = REQUESTED.lock().ok().and_then(|mut r| r.take())
+        {
+            self.deleting = Some(delete(what, target));
+        }
+        if let Some(note) = self.deleting.as_ref().and_then(|d| d.lock().ok()?.take()) {
+            self.deleting = None;
+            self.note = Some(note);
+            self.scanned = None;
+            crate::services().refresh();
+        }
+        let settings = AiSettings::load();
+        if self.scanned.is_none_or(|at| at.elapsed() > Duration::from_secs(2)) {
+            self.entries = if settings.is_remote() { Vec::new() } else { scan(&settings.model_dir(), &AiSettings::cached_model_dir()) };
+            self.scanned = Some(Instant::now());
+        }
+        let t = Tokens::get(ctx);
+        let screen = ctx.content_rect().size();
+        let size = vec2((screen.x - 80.0).clamp(720.0, 1360.0), (screen.y - 120.0).clamp(420.0, 800.0));
+        let mut open = true;
+        egui::Window::new(tl!("Models"))
+            .collapsible(false)
+            .resizable(false)
+            .fixed_size(size)
+            .frame(egui::Frame::window(&ctx.global_style()).fill(t.card).stroke(egui::Stroke::new(1.0, t.card_border)).inner_margin(egui::Margin::same(0)))
+            .open(&mut open)
+            .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .show(ctx, |ui| self.content(ui, &t, &settings));
+        if !open || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.open = false;
+        }
+        if self.deleting.is_some() || !model_browser::downloads().is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(300));
+        }
+    }
+
+    fn content(&mut self, ui: &mut egui::Ui, t: &Tokens, settings: &AiSettings) {
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 10)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let installed = li_i18n::fmt(tl!("Installed {n}"), &[("n", &self.entries.len().to_string())]);
+                if li_ui_kit::widgets::selection(ui, &installed, self.tab == Tab::Installed, li_ui_kit::widgets::SelectionStyle::Pill, None).clicked() {
+                    self.tab = Tab::Installed;
+                }
+                if widgets::pill_tab(ui, "Browse", self.tab == Tab::Browse).clicked() {
+                    self.tab = Tab::Browse;
+                }
+                if self.tab == Tab::Installed {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if widgets::secondary_button(ui, "Open models folder", 0.0).clicked() {
+                            ui.ctx().open_url(egui::OpenUrl::new_tab(format!("file://{}", settings.model_dir().display())));
+                        }
+                        let groups = [(GroupBy::Size, tl!("Size")), (GroupBy::Licence, tl!("Licence")), (GroupBy::Job, tl!("Job"))];
+                        for (g, label) in groups {
+                            if widgets::pill_tab(ui, label, self.group == g).clicked() {
+                                self.group = g;
+                            }
+                        }
+                        ui.label(RichText::new(tl!("Group by")).color(t.text_dim));
+                    });
+                }
+            });
+        });
+        if self.tab == Tab::Browse {
+            model_browser::browse(ui, FAMILIES);
+            return;
+        }
+        let full = ui.available_size();
+        let footer = 30.0;
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let side = 210.0;
+            let right = 300.0;
+            let h = full.y - footer;
+            ui.allocate_ui_with_layout(vec2(side, h), egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                ui.painter().rect_filled(ui.max_rect(), 0.0, t.dock);
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 12)).show(ui, |ui| {
+                    ui.set_width(side - 20.0);
+                    self.filters(ui, t);
+                });
+            });
+            ui.allocate_ui_with_layout(vec2(full.x - side - right, h), egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                egui::ScrollArea::vertical().id_salt("library-models").auto_shrink([false, false]).show(ui, |ui| {
+                    egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 10)).show(ui, |ui| self.table(ui, t, settings));
+                });
+            });
+            ui.allocate_ui_with_layout(vec2(right, h), egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.painter().rect_filled(ui.max_rect(), 0.0, t.dock);
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 12)).show(ui, |ui| {
+                    ui.set_width(right - 24.0);
+                    downloads(ui, t);
+                    ui.add_space(14.0);
+                    widgets::section_label(ui, "LICENCE LINES");
+                    for v in [
+                        ClientUse::Cleared,
+                        ClientUse::ClearedUnder { revenue_usd: 1_000_000 },
+                        ClientUse::OwnerAccepted { adr: String::new() },
+                        ClientUse::Unreviewed,
+                    ] {
+                        licence_chip(ui, &v);
+                        ui.label(RichText::new(licence_line(&v, t).2).size(11.0).color(t.text_dim));
+                        ui.add_space(4.0);
+                    }
+                });
+            });
+        });
+        let total: u64 = self.entries.iter().map(|e| e.disk).sum();
+        let dir = settings.model_dir();
+        let mut line = li_i18n::fmt(
+            &li_i18n::trn(
+                li_i18n::current(),
+                self.entries.len() as u64,
+                "{n} model installed - {size} in {folder} (shared with Local Image)",
+                "{n} models installed - {size} in {folder} (shared with Local Image)",
+            ),
+            &[("n", &self.entries.len().to_string()), ("size", &li_ai::download::human_bytes(total)), ("folder", &dir.display().to_string())],
+        );
+        if let Some(free) = li_ai::download::free_space(&dir) {
+            line = li_i18n::fmt(tl!("{line} - {free} free"), &[("line", &line), ("free", &li_ai::download::human_bytes(free))]);
+        }
+        if settings.is_remote() {
+            line = tl!("The model folder is on the ComfyUI computer; manage its models there.").into();
+        }
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 6)).show(ui, |ui| {
+            ui.label(RichText::new(line).size(11.0).color(t.text_dim));
+        });
+    }
+
+    fn filters(&mut self, ui: &mut egui::Ui, t: &Tokens) {
+        widgets::section_label(ui, "JOBS");
+        let count = |job: Option<Job>| self.entries.iter().filter(|e| job.is_none_or(|j| e.jobs.contains(&j))).count().to_string();
+        if widgets::nav_row(ui, "layers", None, tl!("All jobs"), &count(None), self.job.is_none()).clicked() {
+            self.job = None;
+        }
+        for job in Job::ALL {
+            if widgets::nav_row(ui, job.icon(), None, job.label(), &count(Some(job)), self.job == Some(job)).clicked() {
+                self.job = Some(job);
+            }
+        }
+        ui.add_space(12.0);
+        widgets::section_label(ui, "SHOW");
+        widgets::checkbox(ui, &mut self.show_uncleared, "Not cleared models");
+        widgets::checkbox(ui, &mut self.show_twice, "Show models listed under two jobs");
+        ui.add_space(8.0);
+        for note in
+            [tl!("Job counts include a model under each job it serves."), tl!("LoRAs live with their base model. Open them from the Generate or Edit panel.")]
+        {
+            ui.add(egui::Label::new(RichText::new(note).size(11.0).color(t.text_dim)).wrap());
+        }
+    }
+
+    fn table(&mut self, ui: &mut egui::Ui, t: &Tokens, settings: &AiSettings) {
+        if let Some(note) = &self.note {
+            ui.label(RichText::new(note).color(t.text_dim));
+        }
+        let shown: Vec<Entry> = self
+            .entries
+            .iter()
+            .filter(|e| self.show_uncleared || cleared(&e.verdict))
+            .filter(|e| self.job.is_none_or(|j| e.jobs.contains(&j)))
+            .cloned()
+            .collect();
+        if shown.is_empty() {
+            let msg = if settings.is_remote() { "" } else { tl!("No models for this job yet. Find one in Browse.") };
+            ui.label(RichText::new(msg).color(t.text_dim));
+            return;
+        }
+        let groups: Vec<(String, Vec<(Entry, Option<Job>)>)> = match self.group {
+            GroupBy::Job => Job::ALL
+                .into_iter()
+                .filter(|j| self.job.is_none_or(|only| only == *j))
+                .map(|job| {
+                    let rows = shown
+                        .iter()
+                        .filter(|e| e.jobs.first() == Some(&job) || ((self.show_twice || self.job == Some(job)) && e.jobs.contains(&job)))
+                        .map(|e| (e.clone(), e.jobs.first().filter(|first| **first != job).copied()))
+                        .collect();
+                    (job.label().to_owned(), rows)
+                })
+                .collect(),
+            GroupBy::Licence => [
+                ClientUse::Cleared,
+                ClientUse::ClearedUnder { revenue_usd: 0 },
+                ClientUse::OwnerAccepted { adr: String::new() },
+                ClientUse::Unreviewed,
+                ClientUse::Barred,
+            ]
+            .iter()
+            .map(|v| {
+                let rows = shown.iter().filter(|e| std::mem::discriminant(&e.verdict) == std::mem::discriminant(v)).map(|e| (e.clone(), None)).collect();
+                let title =
+                    if matches!(v, ClientUse::ClearedUnder { .. }) { tl!("Licence: cleared under a revenue limit").to_owned() } else { licence_line(v, t).0 };
+                (title, rows)
+            })
+            .collect(),
+            GroupBy::Size => {
+                let mut rows: Vec<(Entry, Option<Job>)> = shown.iter().map(|e| (e.clone(), None)).collect();
+                rows.sort_by_key(|(e, _)| std::cmp::Reverse(e.disk));
+                vec![(tl!("Largest first").to_owned(), rows)]
+            }
+        };
+        let gpu = crate::services().status().gpu.map(|g| g.vram_total as f64 / 1e9);
+        for (title, rows) in groups.into_iter().filter(|(_, rows)| !rows.is_empty()) {
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&title).size(14.0).strong().color(t.text));
+                ui.label(RichText::new(li_i18n::trn(li_i18n::current(), rows.len() as u64, "{n} model", "{n} models")).color(t.text_dim));
+            });
+            li_ui_kit::widgets::separator(ui, li_ui_kit::widgets::Profile::Editor, None);
+            for (e, also) in rows {
+                self.row(ui, t, &e, also, gpu);
+            }
+        }
+    }
+
+    fn row(&mut self, ui: &mut egui::Ui, t: &Tokens, e: &Entry, also: Option<Job>, gpu: Option<f64>) {
+        let id = format!("{}:{}", e.key, also.map_or("", Job::label));
+        let open = self.expanded.as_deref() == Some(id.as_str());
+        let disk = if also.is_some() { tl!("shared").to_owned() } else { li_ai::download::human_bytes(e.disk) };
+        let vram = e.vram.map_or_else(|| tl!("CPU").to_owned(), |v| format!("{v} GB"));
+        let detail = match also {
+            Some(first) => li_i18n::fmt(tl!("same files as {job}"), &[("job", first.label())]),
+            None => e.detail.clone(),
+        };
+        let r = ui
+            .horizontal(|ui| {
+                let (chevron, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                li_ui_kit::icons::paint(ui, chevron, if open { "chevron-down" } else { "chevron-right" }, 13.0, t.text_faint);
+                ui.vertical(|ui| {
+                    ui.set_width((ui.available_width() - 330.0).max(160.0));
+                    ui.add(egui::Label::new(RichText::new(&e.title).strong().color(t.text)).truncate());
+                    ui.add(egui::Label::new(RichText::new(&detail).size(11.0).color(t.text_dim)).truncate());
+                });
+                // Fixed column widths keep the licence, disk and memory columns aligned.
+                let chip = licence_chip(ui, &e.verdict);
+                ui.add_space((232.0 - chip.rect.width()).max(0.0));
+                let size = ui.label(RichText::new(disk).color(t.text_dim));
+                ui.add_space((70.0 - size.rect.width()).max(0.0));
+                ui.label(RichText::new(vram).color(t.text_dim));
+            })
+            .response
+            .interact(Sense::click());
+        let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+        r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, open, &e.title));
+        if r.clicked() {
+            self.expanded = if open { None } else { Some(id) };
+        }
+        if open {
+            egui::Frame::new().fill(t.field).corner_radius(t.radius_sm).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                self.details(ui, t, e, gpu);
+            });
+        }
+        ui.add_space(4.0);
+    }
+
+    fn details(&mut self, ui: &mut egui::Ui, t: &Tokens, e: &Entry, gpu: Option<f64>) {
+        let (_, _, meaning) = licence_line(&e.verdict, t);
+        let label = |ui: &mut egui::Ui, name: &str| {
+            ui.add_sized(vec2(90.0, 16.0), egui::Label::new(RichText::new(tl!(name)).size(11.0).color(t.text_dim)));
+        };
+        ui.horizontal(|ui| {
+            label(ui, "Licence");
+            ui.label(RichText::new(meaning).color(t.text));
+            if let Some(url) = &e.licence_url
+                && ui.link(tl!("Read licence")).clicked()
+            {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
+        });
+        ui.horizontal(|ui| {
+            label(ui, "Disk");
+            ui.label(RichText::new(li_ai::download::human_bytes(e.disk)).color(t.text));
+        });
+        ui.horizontal(|ui| {
+            label(ui, "VRAM need");
+            let need = match (e.vram, gpu) {
+                (None, _) => tl!("Runs on the CPU").to_owned(),
+                (Some(v), Some(g)) if f64::from(v) <= g => {
+                    li_i18n::fmt(tl!("{need} GB, fits your {gpu} GB GPU"), &[("need", &v.to_string()), ("gpu", &format!("{g:.0}"))])
+                }
+                (Some(v), Some(g)) => li_i18n::fmt(tl!("{need} GB, more than your {gpu} GB GPU"), &[("need", &v.to_string()), ("gpu", &format!("{g:.0}"))]),
+                (Some(v), None) => format!("{v} GB"),
+            };
+            ui.label(RichText::new(need).color(t.text));
+        });
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if widgets::secondary_button(ui, "Show in folder", 0.0).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(format!("file://{}", e.folder.display())));
+            }
+            let busy = self.deleting.is_some();
+            let trash = li_ai::trash::available();
+            let reason = if busy {
+                Some(tl!("Wait for the current deletion to finish."))
+            } else if !trash {
+                Some(tl!("There is no desktop trash here; delete the files in the model folder yourself."))
+            } else {
+                None
+            };
+            let r = ui.add_enabled_ui(reason.is_none(), |ui| widgets::secondary_button(ui, "Delete", 0.0)).inner;
+            let r = if let Some(reason) = reason { li_ui_kit::widgets::disabled_reason_tooltip(r, reason) } else { r };
+            let (bytes, _) = crate::removal::plan(&e.removal);
+            ui.label(
+                RichText::new(li_i18n::fmt(tl!("Moves {size} to the desktop trash"), &[("size", &li_ai::download::human_bytes(bytes))]))
+                    .size(11.0)
+                    .color(t.text_dim),
+            );
+            if r.clicked() {
+                self.deleting = Some(delete(e.title.clone(), e.removal.clone()));
+            }
+        });
+    }
+}
+
+/// Moves the model's files to the desktop trash on a worker; the slot gets the outcome to show.
+fn delete(title: String, target: Removal) -> Slot<String> {
+    let slot: Slot<String> = Arc::new(Mutex::new(None));
+    let out = slot.clone();
+    let lang = li_i18n::current();
+    let work = move || {
+        li_i18n::set_current(lang);
+        let note = match crate::removal::remove(&target, &|p| li_ai::trash::move_to_trash(p).map(|_| ())) {
+            Ok((freed, _)) => {
+                li_i18n::fmt(tl!("Moved {name} to the trash ({size} freed)"), &[("name", &title), ("size", &li_ai::download::human_bytes(freed))])
+            }
+            Err(e) => li_i18n::fmt(tl!("Couldn't delete {name}: {error}"), &[("name", &title), ("error", &format!("{e:#}"))]),
+        };
+        if let Ok(mut o) = out.lock() {
+            *o = Some(note);
+        }
+    };
+    if let Err(e) = std::thread::Builder::new().name("model-delete".into()).spawn(work)
+        && let Ok(mut o) = slot.lock()
+    {
+        *o = Some(e.to_string());
+    }
+    slot
+}
+
+/// The browser's installs that are running, paused or failed, with their controls.
+fn downloads(ui: &mut egui::Ui, t: &Tokens) {
+    let list = model_browser::downloads();
+    ui.horizontal(|ui| {
+        widgets::section_label(ui, "Downloads");
+        let active = list.iter().filter(|d| matches!(d.state, DownloadState::Running { .. })).count();
+        ui.label(RichText::new(li_i18n::fmt(tl!("{n} active"), &[("n", &active.to_string())])).size(11.0).color(t.text_dim));
+    });
+    if list.is_empty() {
+        ui.label(RichText::new(tl!("Nothing downloading. Install models from Browse.")).size(11.0).color(t.text_dim));
+    }
+    for d in list {
+        ui.add_space(6.0);
+        ui.label(RichText::new(&d.title).strong().color(t.text));
+        licence_chip(ui, &d.verdict);
+        let human = li_ai::download::human_bytes;
+        let fraction = d.done as f32 / d.total.max(1) as f32;
+        match &d.state {
+            DownloadState::Running { rate, resumed_at } => {
+                ui.add(egui::ProgressBar::new(fraction).desired_width(ui.available_width()).text(li_i18n::fmt(
+                    tl!("{done} of {total} - {percent}%"),
+                    &[("done", &human(d.done)), ("total", &human(d.total)), ("percent", &format!("{:.0}", fraction * 100.0))],
+                )));
+                if let Some(rate) = rate.filter(|r| *r > 0.0) {
+                    let left = d.total.saturating_sub(d.done) as f64 / rate;
+                    let line = li_i18n::fmt(
+                        tl!("{speed}/s - {minutes} min left"),
+                        &[("speed", &human(rate as u64)), ("minutes", &format!("{:.0}", (left / 60.0).ceil()))],
+                    );
+                    ui.label(RichText::new(line).size(11.0).color(t.text_dim));
+                }
+                if *resumed_at > 0 {
+                    ui.label(RichText::new(li_i18n::fmt(tl!("Resumed at {size}"), &[("size", &human(*resumed_at))])).size(11.0).color(t.text_dim));
+                }
+                ui.horizontal(|ui| {
+                    if widgets::secondary_button(ui, "Pause", 0.0).clicked() {
+                        model_browser::pause(&d.id);
+                    }
+                    if widgets::secondary_button(ui, "Cancel", 0.0).clicked() {
+                        model_browser::cancel(&d.id);
+                    }
+                });
+            }
+            DownloadState::Paused => {
+                let line = li_i18n::fmt(tl!("Paused at {done} of {total}"), &[("done", &human(d.done)), ("total", &human(d.total))]);
+                ui.label(RichText::new(line).size(11.0).color(t.text_dim));
+                ui.horizontal(|ui| {
+                    if widgets::secondary_button(ui, "Resume", 0.0).clicked() {
+                        model_browser::resume(&d.id);
+                    }
+                    if widgets::secondary_button(ui, "Cancel", 0.0).clicked() {
+                        model_browser::cancel(&d.id);
+                    }
+                });
+            }
+            DownloadState::Failed(error) => {
+                ui.add(egui::Label::new(RichText::new(error).size(11.0).color(t.warning)).wrap());
+                ui.horizontal(|ui| {
+                    if widgets::secondary_button(ui, "Retry", 0.0).clicked() {
+                        model_browser::resume(&d.id);
+                    }
+                    if widgets::secondary_button(ui, "Cancel", 0.0).clicked() {
+                        model_browser::cancel(&d.id);
+                    }
+                });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

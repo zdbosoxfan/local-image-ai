@@ -27,6 +27,7 @@ use crate::{Host, Removal, services, widgets};
 mod install;
 
 use install::{Confirm, InstallRun, confirm_window};
+pub use install::{Download, DownloadState, cancel, downloads, pause, resume};
 #[cfg(any(test, feature = "test-support"))]
 pub use install::{TestPlanGuard, test_install_plan};
 
@@ -70,6 +71,8 @@ struct State {
     profiles_msg: String,
     installed: Option<(std::time::Instant, Arc<HashSet<String>>)>,
     installed_at: Option<std::time::Instant>,
+    /// The only families shown, when the app lists a subset.
+    families: Option<&'static [&'static str]>,
 }
 
 impl Default for State {
@@ -91,6 +94,7 @@ impl Default for State {
             profiles_msg: String::new(),
             installed: None,
             installed_at: None,
+            families: None,
         }
     }
 }
@@ -554,11 +558,7 @@ pub fn window(host: &mut dyn Host, ctx: &egui::Context) {
     if !is_open() {
         return;
     }
-    if let Ok(mut c) = CTX.lock()
-        && c.is_none()
-    {
-        *c = Some(ctx.clone());
-    }
+    remember(ctx);
     let t = Tokens::get(ctx);
     let mut open = true;
     let screen = ctx.content_rect().size();
@@ -600,6 +600,26 @@ pub fn window(host: &mut dyn Host, ctx: &egui::Context) {
     }
 }
 
+/// Workers repaint this context when their results arrive.
+fn remember(ctx: &egui::Context) {
+    if let Ok(mut c) = CTX.lock()
+        && c.is_none()
+    {
+        *c = Some(ctx.clone());
+    }
+}
+
+/// The browser drawn into `ui` instead of a window of its own, listing only `families`.
+pub fn browse(ui: &mut egui::Ui, families: &'static [&'static str]) {
+    remember(ui.ctx());
+    let t = Tokens::get(ui.ctx());
+    with(|s| {
+        s.families = Some(families);
+        body(ui, s, &t);
+    });
+    confirm_window(ui.ctx(), &t);
+}
+
 fn browser_content(host: &mut dyn Host, ui: &mut egui::Ui, t: &Tokens) {
     if with(|s| matches!(&s.nav, Nav::Family(f) if f == "restoration")) && ui.button(tl!("Bring your own model…")).clicked() {
         host.bring_your_own_model();
@@ -638,6 +658,9 @@ fn body(ui: &mut egui::Ui, s: &mut State, t: &Tokens) {
         s.items = f.items;
         s.notes = f.notes;
         s.fetch = None;
+    }
+    if let Some(families) = s.families {
+        s.items.retain(|i| i.family.as_deref().is_some_and(|f| families.contains(&f)));
     }
     let loading = s.fetch.is_some();
     let full = ui.available_size();
@@ -683,7 +706,7 @@ fn body(ui: &mut egui::Ui, s: &mut State, t: &Tokens) {
                     for f in
                         reg.families.iter().filter(|f| f.id == "restoration" || f.models.iter().any(|m| !m.tool) || f.base.is_some() || f.models.is_empty())
                     {
-                        if f.id == "seedvr2" {
+                        if f.id == "seedvr2" || s.families.is_some_and(|shown| !shown.contains(&f.id.as_str())) {
                             continue;
                         }
                         if f.group != group {

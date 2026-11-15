@@ -8,6 +8,7 @@
 #[macro_use]
 extern crate li_i18n;
 
+pub mod library;
 pub mod model_browser;
 pub mod removal;
 mod widgets;
