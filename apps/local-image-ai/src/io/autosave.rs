@@ -31,7 +31,8 @@ pub struct Autosave {
     found: Vec<PathBuf>,
     /// The manifest on disk for each document key.
     saved: HashMap<u64, Value>,
-    /// The file each document's base lives in, fixed when the document is first seen.
+    /// The file each document's base lives in: its source while that file is unchanged, else a
+    /// copy written here.
     bases: HashMap<u64, Base>,
     /// The file each patch and mask was written to. The `Weak` keeps the allocation, so a pointer
     /// is never reused for different pixels while its entry exists.
@@ -51,6 +52,15 @@ enum Base {
         modified: u128,
     },
     Written(String),
+}
+
+impl Base {
+    fn unchanged(&self) -> bool {
+        match self {
+            Base::Source { path, len, modified } => identity(path).is_ok_and(|now| now == (*len, *modified)),
+            Base::Written(_) => true,
+        }
+    }
 }
 
 impl Autosave {
@@ -136,7 +146,17 @@ impl Autosave {
         for dir in std::mem::take(&mut self.found) {
             let before = failed.len();
             for manifest in manifests(&dir) {
-                if let Err(error) = restore_doc(&dir, &manifest, state) {
+                let restored = restore_doc(&dir, &manifest, state).and_then(|from_file| {
+                    if from_file {
+                        return Ok(());
+                    }
+                    // Its base is not what its file holds now, so this session keeps a copy.
+                    let open = state.docs.last().context("no document")?;
+                    let file = self.write_image(open.doc.base(), "base")?;
+                    self.bases.insert(open.key, Base::Written(file));
+                    Ok(())
+                });
+                if let Err(error) = restored {
                     failed.push(format!("{}: {error:#}", manifest.display()));
                 }
             }
@@ -190,15 +210,18 @@ impl Autosave {
     /// The document as restore needs it, writing the files it names that are not on disk yet.
     /// `Value::Null` for a document with nothing unsaved: opened from a file, with no layers.
     fn manifest(&mut self, open: &OpenDoc) -> anyhow::Result<Value> {
-        let base = match self.bases.get(&open.key) {
+        let known = self.bases.get(&open.key);
+        let base = match known.filter(|base| base.unchanged()) {
             Some(base) => base.clone(),
             None => {
-                let base = match &open.path {
-                    Some(path) => {
+                // A source that changed, by a save over it or another app, no longer holds the
+                // base the layers go on, so the base is written out.
+                let base = match (&open.path, known) {
+                    (Some(path), None) => {
                         let (len, modified) = identity(path)?;
                         Base::Source { path: path.clone(), len, modified }
                     }
-                    None => Base::Written(self.write_image(open.doc.base(), "base")?),
+                    _ => Base::Written(self.write_image(open.doc.base(), "base")?),
                 };
                 self.bases.insert(open.key, base.clone());
                 base
@@ -289,10 +312,13 @@ fn manifests(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-fn restore_doc(dir: &Path, manifest: &Path, state: &mut AppState) -> anyhow::Result<()> {
+/// Opens the document `manifest` describes; `true` when its base came from its file rather than
+/// from the autosave.
+fn restore_doc(dir: &Path, manifest: &Path, state: &mut AppState) -> anyhow::Result<bool> {
     let m: Value = serde_json::from_slice(&std::fs::read(manifest)?)?;
     let text = |v: &Value| v.as_str().map(str::to_owned).context("the autosave is damaged");
     let base = &m["base"];
+    let from_file = base["file"].is_null();
     let image = if let Some(file) = base["file"].as_str() {
         read_image(dir, file)?
     } else {
@@ -310,7 +336,7 @@ fn restore_doc(dir: &Path, manifest: &Path, state: &mut AppState) -> anyhow::Res
         state.docs.pop();
         state.active = state.docs.len().saturating_sub(1);
     }
-    rebuilt
+    rebuilt.map(|()| from_file)
 }
 
 /// Recreates the layers bottom to top through the document's own operations, so they stack,

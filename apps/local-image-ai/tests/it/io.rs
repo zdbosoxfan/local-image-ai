@@ -228,3 +228,36 @@ fn a_crashed_session_restores_its_documents_and_a_closed_one_leaves_nothing() {
     assert_eq!(Autosave::start_in(&root).unwrap().found(), 0, "restored and closed sessions are gone");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn work_continued_after_saving_over_the_original_is_restored_after_a_crash() {
+    let dir = temp_dir("autosave-over");
+    let root = dir.join("autosave");
+    let original = dir.join("patio.png");
+    let base = Image::from_u16(32, 24, ChannelLayout::Rgb, &gradient(32, 24)).unwrap();
+    std::fs::write(&original, photocraft_codecs::encode(&base, Format::Png, &EncodeOptions::default()).unwrap()).unwrap();
+    let mut state = AppState::new(Settings::default());
+    open_with_result(&mut state, &original, (3, 5), JobKind::Remove);
+    let mut crashed = Autosave::start_in(&root).unwrap();
+    crashed.write(&state.docs).unwrap();
+
+    // What saving over does to the file the document was opened from.
+    let flattened = state.doc().unwrap().doc.flatten();
+    std::fs::write(&original, photocraft_codecs::encode(&flattened, Format::Png, &EncodeOptions::default()).unwrap()).unwrap();
+    crashed.write(&state.docs).unwrap();
+    drop(crashed);
+
+    let mut next = Autosave::start_in(&root).unwrap();
+    let mut restored = AppState::new(Settings::default());
+    next.restore(&mut restored).unwrap();
+    next.write(&restored.docs).unwrap();
+    drop(next);
+    let mut again = AppState::new(Settings::default());
+    Autosave::start_in(&root).unwrap().restore(&mut again).unwrap();
+    for now in [&restored.docs[0].doc, &again.docs[0].doc] {
+        let was = &state.docs[0].doc;
+        assert!(was.base().data() == now.base().data(), "the layers go back on the original as it was opened, after a second crash too");
+        assert!(was.flatten().data() == now.flatten().data());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
