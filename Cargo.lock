@@ -3882,6 +3882,7 @@ version = "0.8.0-alpha"
 dependencies = [
  "egui",
  "egui_extras",
+ "egui_kittest",
  "li-color",
  "log",
  "photocraft-text",

@@ -181,6 +181,44 @@ pub fn texture(ctx: &Context, bytes: &'static [u8], style: StrokeStyle, pixels: 
     let key = Key { asset: source_id(bytes), style, pixels: pixels.clamp(1, 2048), colour, disabled, options: TextureOptions::LINEAR };
     cached_texture(ctx, key).ok().map(|handle| handle.id())
 }
+/// Paint an icon centred in `rect`.
+pub fn paint(ui: &egui::Ui, rect: egui::Rect, name: &str, size: f32, tint: Color32) {
+    install(ui.ctx());
+    let r = egui::Rect::from_center_size(rect.center(), Vec2::splat(size));
+    image(name, size, tint).paint_at(ui, r);
+}
+
+/// Selected and hover fill shared by square icon buttons. Returns the icon tint.
+pub fn button_chrome(ui: &egui::Ui, rect: egui::Rect, selected: bool, hovered: bool) -> Color32 {
+    let t = crate::theme::Tokens::get(ui.ctx());
+    if selected {
+        ui.painter().rect_filled(rect, t.radius_sm, t.accent_soft);
+        ui.painter().rect_stroke(rect, t.radius_sm, egui::Stroke::new(1.0, t.accent_border), egui::StrokeKind::Inside);
+    } else if hovered {
+        ui.painter().rect_filled(rect, t.radius_sm, t.hover);
+    }
+    if selected {
+        t.accent_text
+    } else if hovered {
+        t.text
+    } else {
+        t.icon
+    }
+}
+
+/// Square icon button: transparent until hovered; `selected` gets the accent treatment. `tooltip`
+/// is already translated; an empty one leaves the button unnamed.
+pub fn button(ui: &mut egui::Ui, name: &str, box_size: f32, selected: bool, tooltip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(box_size), egui::Sense::click());
+    let tint = button_chrome(ui, rect, selected, resp.hovered());
+    paint(ui, rect, name, (box_size * 0.52).round(), tint);
+    if tooltip.is_empty() {
+        resp
+    } else {
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, resp.enabled(), tooltip));
+        resp.on_hover_text(tooltip)
+    }
+}
 /// Use egui's loader API so image widgets, custom painters and cursors share physical-size textures.
 /// Other application images continue through the existing image loaders.
 pub fn install(ctx: &Context) {

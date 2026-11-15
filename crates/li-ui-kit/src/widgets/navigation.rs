@@ -12,8 +12,8 @@ const NAV_ICON_GAP: f32 = 6.0;
 pub fn nav_row(ui: &mut Ui, icon: &str, icon_tint: Option<Color32>, label: &str, trailing: &str, selected: bool) -> Response {
     let t = Tokens::get(ui.ctx());
     let ink = if selected { t.text } else { t.text_dim };
-    let tail = ui.painter().layout_no_wrap(trailing.to_owned(), theme::medium(11.0), t.text_faint);
-    let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), theme::medium(12.5), ink);
+    let tail = ui.painter().layout_no_wrap(trailing.to_owned(), crate::fonts::medium(11.0), t.text_faint);
+    let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), crate::fonts::medium(12.5), ink);
     let icon_width = if icon.is_empty() { 0.0 } else { NAV_ICON_BOX + NAV_ICON_GAP };
     let trailing_width = if trailing.is_empty() { 0.0 } else { tail.size().x + NAV_INSET };
     job.wrap = egui::text::TextWrapping::truncate_at_width((ui.available_width() - 2.0 * NAV_INSET - icon_width - trailing_width).max(0.0));
@@ -60,7 +60,8 @@ mod tests {
         let mut h = egui_kittest::Harness::builder().with_size(vec2(300.0, 140.0)).build_ui_state(
             move |ui, selected: &mut bool| {
                 if first {
-                    crate::PhotocraftApp::setup_context(ui.ctx(), crate::theme::ThemeKind::Pro);
+                    crate::fonts::install_editor(ui.ctx());
+                    crate::theme::apply(ui.ctx(), crate::theme::ThemeKind::Pro);
                     first = false;
                     return;
                 }
