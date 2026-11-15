@@ -4353,6 +4353,8 @@ dependencies = [
  "li-canvas",
  "li-i18n",
  "li-ui-kit",
+ "lightcraft-sysmem",
+ "log",
  "photocraft-codecs",
  "serde_json",
 ]
