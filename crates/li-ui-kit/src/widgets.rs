@@ -240,7 +240,6 @@ pub fn choice_menu<R>(ui: &mut Ui, id: &str, selected: &str, width: f32, body: i
     egui::ComboBox::from_id_salt(id).selected_text(selected).width(width).height(m::DROPDOWN_HEIGHT).icon(chevron_icon).show_ui(ui, body);
 }
 
-/// Borderless Library shell with elision and a caller-supplied sourced chevron.
 /// A compact labelled dropdown in the studio style; `translate` puts each option in the UI
 /// language.
 pub fn dropdown<'a, T: PartialEq + Clone>(
@@ -264,6 +263,7 @@ pub fn dropdown<'a, T: PartialEq + Clone>(
     changed
 }
 
+/// Borderless Library shell with elision and a caller-supplied sourced chevron.
 pub fn choice_button(ui: &mut Ui, text: &str, font: egui::FontId, color: Color32, paint_arrow: impl FnOnce(&Ui, Rect, Color32)) -> Response {
     let t = Profile::Library.tokens(ui.ctx());
     let color = if ui.is_enabled() { color } else { t.library.text_disabled };

@@ -181,6 +181,7 @@ pub fn texture(ctx: &Context, bytes: &'static [u8], style: StrokeStyle, pixels: 
     let key = Key { asset: source_id(bytes), style, pixels: pixels.clamp(1, 2048), colour, disabled, options: TextureOptions::LINEAR };
     cached_texture(ctx, key).ok().map(|handle| handle.id())
 }
+
 /// Paint an icon centred in `rect`.
 pub fn paint(ui: &egui::Ui, rect: egui::Rect, name: &str, size: f32, tint: Color32) {
     install(ui.ctx());
