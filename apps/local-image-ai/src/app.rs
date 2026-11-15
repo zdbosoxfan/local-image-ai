@@ -205,6 +205,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         shortcuts::handle(&ctx, self);
         shell::show(ui, &mut self.state, &mut self.jobs, &mut self.shell);
+        crate::settings::show(&ctx, &mut self.state.settings);
         for path in ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).collect::<Vec<_>>()) {
             if let Err(error) = self.open(&path) {
                 self.state.last = Some(Finished { label: path.display().to_string(), elapsed: Duration::ZERO, error: Some(error) });
