@@ -125,7 +125,8 @@ pub struct Shot {
 impl Shot {
     fn new(generated: Generated, request: &GenerateRequest, elapsed: Duration) -> Self {
         let (width, height) = generated.image.dimensions();
-        let caption = format!("{} - {} steps - {width} x {height} - {:.1} s", request.model.info().label, request.steps, elapsed.as_secs_f32());
+        let steps = fmt(tl!("{n} steps"), &[("n", &request.steps.to_string())]);
+        let caption = format!("{} - {steps} - {width} x {height} - {:.1} s", request.model.info().label, elapsed.as_secs_f32());
         Self { picture: Picture::new(generated.image), seed: request.seed, caption, recipe: generated.parameters }
     }
 }
@@ -382,9 +383,12 @@ impl Generate {
         self.prompt(ui);
         self.run_buttons(ui, state);
         let t = Tokens::get(ui.ctx());
-        let (width, height) = self.requested_size();
+        let (width, height) = fit(self.requested_size(), &self.refine_model.info().resolved.sizes);
         let mut facts = vec![fmt(tl!("{n} references"), &[("n", &self.references.len().to_string())])];
-        facts.extend(self.loras.iter().map(|l| format!("LoRA: {} {:.2}", li_ai::inventory::label_for(&l.name), l.strength)));
+        facts.extend(self.loras.iter().map(|l| {
+            let strength = format!("{:.2}", l.strength);
+            fmt(tl!("LoRA: {name} {strength}"), &[("name", &li_ai::inventory::label_for(&l.name)), ("strength", &strength)])
+        }));
         facts.push(fmt(tl!("Seed {seed}"), &[("seed", &self.seed.to_string())]));
         facts.push(format!("{width} x {height}"));
         facts.push(tl!("Ctrl+Enter drafts, Ctrl+Shift+Enter refines").to_owned());
@@ -611,7 +615,9 @@ impl Job for Generate {
         controls.edited[1] |= ui.add(guidance).labelled_by(label.id).changed();
         let label = ui.label(RichText::new(tl!("Denoise")).color(t.text_dim));
         let scale = li_ui_kit::slider::Scale { min: 0.05, max: 1.0, step: Some(0.01) };
-        let denoise = ui.allocate_ui(egui::vec2(120.0, ui.available_height()), |ui| li_ui_kit::slider::editor(ui, &mut controls.denoise, scale, None).labelled_by(label.id));
+        let denoise = ui.allocate_ui(egui::vec2(120.0, ui.available_height()), |ui| {
+            li_ui_kit::slider::editor(ui, &mut controls.denoise, scale, None).labelled_by(label.id)
+        });
         controls.edited[2] |= denoise.inner.changed();
         ui.label(RichText::new(format!("{:.2}", controls.denoise)).color(t.text));
     }
@@ -628,6 +634,7 @@ impl Job for Generate {
         if Self::model_row(ui, tl!("Draft"), &mut self.draft_model) {
             let model = self.draft_model;
             self.loras.retain(|l| picker::fits(model, &l.name));
+            self.references.truncate(model.info().max_references);
         }
         Self::model_row(ui, tl!("Refine"), &mut self.refine_model);
         self.references(ui, state);
