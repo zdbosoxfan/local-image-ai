@@ -286,6 +286,23 @@ fn the_shortcut_sheet_keeps_each_note_clear_of_the_source_column() {
 }
 
 #[test]
+fn the_shortcut_sheet_puts_a_copy_on_ctrl_s_for_an_image_made_here() {
+    let (store, _) = local_image_store(json!({}));
+    with_store_backend(store, || {
+        let mut h = app();
+        h.state_mut().state.settings.save = SaveMode::Overwrite;
+        h.state_mut().state.add_doc("made here".into(), None, Image::from_u8(4, 4, ChannelLayout::Rgb, vec![90; 48]).unwrap()).unwrap();
+        h.key_press(Key::Questionmark);
+        h.run_steps(2);
+        let top = |label: &str| egui_kittest::kittest::NodeT::accesskit_node(&h.get_by_label(label)).bounding_box().unwrap().y0;
+        assert!(
+            top("The original is never touched") < top("The original goes to the desktop trash first"),
+            "with no original to save over, the first save row, Ctrl+S, is Save a copy"
+        );
+    });
+}
+
+#[test]
 fn the_start_page_reads_the_model_folder_when_it_opens_not_every_frame() {
     let models = scratch_file("models").parent().unwrap().to_owned();
     let (store, _) = local_image_store(json!({ "model_directory": models.display().to_string() }));

@@ -42,7 +42,7 @@ pub fn handle(ctx: &egui::Context, app: &mut App) {
         save(app, app.state.default_save());
     }
     if sheet_open(ctx) {
-        sheet(ctx, app.state.settings.save);
+        sheet(ctx, app.state.default_save());
         // The canvas reads keys later in the frame; none reach it behind the sheet.
         ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Key { .. })));
         return;
