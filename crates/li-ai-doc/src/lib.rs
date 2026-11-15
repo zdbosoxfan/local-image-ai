@@ -165,6 +165,16 @@ impl Document {
         }
     }
 
+    /// Clears the working mask as one undo step if it is still exactly the selection `job` froze,
+    /// so a selection can stay painted until its result lands; one changed meanwhile is kept.
+    pub fn clear_job_selection(&mut self, job: &Job) {
+        let r = job.rect;
+        let (x, y, w, h) = (r.x0 as usize, r.y0 as usize, r.width() as usize, r.height() as usize);
+        if painted_bounds(&self.mask) == Some(r) && self.mask.crop(x, y, w, h) == *job.mask {
+            self.clear_mask();
+        }
+    }
+
     /// Freezes the working mask's painted area for a new job.
     pub fn start_job(&mut self, kind: JobKind) -> Result<Job, Error> {
         let rect = painted_bounds(&self.mask).ok_or(Error::EmptyMask)?;

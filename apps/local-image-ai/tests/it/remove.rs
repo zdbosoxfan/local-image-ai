@@ -96,6 +96,27 @@ fn quick_heal_fills_exactly_the_selection_and_try_again_adds_a_candidate() {
 }
 
 #[test]
+fn the_selection_stays_while_ai_remove_runs_and_after_it_fails() {
+    let _service = crate::status::Service::point_at(&crate::status::free_address());
+    let mut h = harness();
+    h.key_press(egui::Key::Enter);
+    h.step();
+    let selected = |h: &Harness<'static, App>| h.state().state.doc().unwrap().doc.working_mask().data.iter().any(|&v| v != 0);
+    assert!(h.state().state.running.is_some() || h.state().state.last.is_some(), "Enter started AI Remove");
+    assert!(selected(&h), "the selection stays while the job runs");
+
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while h.state().state.last.is_none() && Instant::now() < deadline {
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(h.state().state.last.as_ref().is_some_and(|last| last.error.is_some()), "with no ComfyUI the job fails");
+    h.run_steps(2);
+    assert!(selected(&h), "a failed job leaves the selection to run again");
+    assert!(h.query_by_label("Not an edit until Remove").is_some(), "and its Selection row");
+}
+
+#[test]
 fn ai_remove_runs_klein_through_comfyui_on_exactly_the_selection() {
     let server = MockComfy::start().unwrap();
     let _service = crate::status::Service::point_at(server.host());

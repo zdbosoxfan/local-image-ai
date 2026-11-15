@@ -118,6 +118,11 @@ impl AppState {
             Outcome::Patch { doc, job, patch, recipe } => {
                 // A closed document drops its late results.
                 if let Some(open) = self.docs.iter_mut().find(|d| d.key == doc) {
+                    // A removal's selection stays painted while it runs and after it fails, and
+                    // goes when its result lands, unless the user changed it meanwhile.
+                    if matches!(job.kind(), li_ai_doc::JobKind::Remove | li_ai_doc::JobKind::QuickHeal) {
+                        open.doc.clear_job_selection(&job);
+                    }
                     open.doc.attach_result(job, patch, recipe)?;
                 }
             }

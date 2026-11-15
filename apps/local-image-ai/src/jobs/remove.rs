@@ -166,11 +166,7 @@ impl Job for Remove {
             Some(layer) => (open.doc.retry_job(layer)?, open.doc.flatten_below(layer)?),
             None => {
                 let kind = if self.method == Method::QuickHeal { DocJob::QuickHeal } else { DocJob::Remove };
-                let job = open.doc.start_job(kind)?;
-                let image = open.doc.flatten();
-                // The job holds the selection now; undo brings the mask back.
-                open.doc.clear_mask();
-                (job, image)
+                (open.doc.start_job(kind)?, open.doc.flatten())
             }
         };
         let (repair, label, mut recipe) = if job.kind() == DocJob::QuickHeal {

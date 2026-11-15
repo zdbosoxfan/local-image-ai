@@ -142,6 +142,22 @@ fn mask_strokes_made_while_a_job_runs_stay_undoable_and_the_late_result_lands_la
 }
 
 #[test]
+fn a_jobs_selection_clears_only_while_it_is_unchanged() {
+    let mut doc = Document::open(base(32, 32, ChannelLayout::Rgb, SampleType::U8), CAP).expect("supported base");
+    paint(&mut doc, rect(2, 2, 6, 6));
+    let job = doc.start_job(JobKind::Remove).expect("mask painted");
+    paint(&mut doc, rect(20, 20, 4, 4));
+    doc.clear_job_selection(&job);
+    assert_eq!(doc.working_mask().get(21, 21), 255, "a selection changed while the job ran is kept");
+
+    assert!(doc.undo());
+    doc.clear_job_selection(&job);
+    assert!(doc.working_mask().data.iter().all(|&v| v == 0), "the job's own selection is cleared");
+    assert!(doc.undo());
+    assert_eq!(doc.working_mask().get(3, 3), 255, "undo brings it back");
+}
+
+#[test]
 fn fresh_jobs_arriving_after_other_edits_become_candidates_on_their_own_selections_layer() {
     let mut doc = Document::open(base(32, 32, ChannelLayout::Rgb, SampleType::U8), CAP).expect("supported base");
     paint(&mut doc, rect(2, 2, 6, 6));
