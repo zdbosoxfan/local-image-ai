@@ -366,22 +366,73 @@ fn solve_membrane(w: usize, h: usize, unknown: &[bool], boundary: &[[f32; 3]]) -
 /// `limit`.
 fn distance_to(inside: &[bool], w: usize, h: usize, limit: u32) -> Vec<u32> {
     let mut d: Vec<u32> = inside.iter().map(|&i| if i { 0 } else { limit }).collect();
-    let at = |d: &[u32], x: isize, y: isize| if x < 0 || y < 0 || x >= w as isize || y >= h as isize { limit } else { d[y as usize * w + x as usize] };
-    for y in 0..h as isize {
-        for x in 0..w as isize {
-            let m = [(-1, 0), (-1, -1), (0, -1), (1, -1)].iter().map(|(dx, dy)| at(&d, x + dx, y + dy)).min().unwrap_or(limit);
-            let i = y as usize * w + x as usize;
-            d[i] = d[i].min(m.saturating_add(1)).min(limit);
-        }
-    }
-    for y in (0..h as isize).rev() {
-        for x in (0..w as isize).rev() {
-            let m = [(1, 0), (1, 1), (0, 1), (-1, 1)].iter().map(|(dx, dy)| at(&d, x + dx, y + dy)).min().unwrap_or(limit);
-            let i = y as usize * w + x as usize;
-            d[i] = d[i].min(m.saturating_add(1)).min(limit);
-        }
-    }
+    chamfer(&mut d, None, w, h);
     d
+}
+
+/// Two-pass chessboard distance transform of `d` (0 on seeds, the limit elsewhere). With `label`,
+/// each pixel also takes the label of the seed it is nearest to.
+fn chamfer(d: &mut [u32], mut label: Option<&mut [u32]>, w: usize, h: usize) {
+    let mut relax = |x: usize, y: usize, offsets: [(isize, isize); 4]| {
+        let i = y * w + x;
+        for (dx, dy) in offsets {
+            let (nx, ny) = (x as isize + dx, y as isize + dy);
+            if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize {
+                continue;
+            }
+            let j = ny as usize * w + nx as usize;
+            if d[j].saturating_add(1) < d[i] {
+                d[i] = d[j] + 1;
+                if let Some(l) = label.as_deref_mut() {
+                    l[i] = l[j];
+                }
+            }
+        }
+    };
+    for y in 0..h {
+        for x in 0..w {
+            relax(x, y, [(-1, 0), (-1, -1), (0, -1), (1, -1)]);
+        }
+    }
+    for y in (0..h).rev() {
+        for x in (0..w).rev() {
+            relax(x, y, [(1, 0), (1, 1), (0, 1), (-1, 1)]);
+        }
+    }
+}
+
+/// 8-connected components of the selected pixels inside `b`: a label per pixel of `b` (row-major,
+/// 0 for unselected) and each label's bounds (label `n` at index `n - 1`).
+fn label_components(mask: &GrayImage, b: Rect) -> (Vec<u32>, Vec<Rect>) {
+    let (bw, bh) = (b.width() as usize, b.height() as usize);
+    let selected = |i: usize| mask.get_pixel(b.x0 + (i % bw) as u32, b.y0 + (i / bw) as u32)[0] > 0;
+    let mut labels = vec![0u32; bw * bh];
+    let mut bounds = Vec::new();
+    let mut stack = Vec::new();
+    for start in 0..bw * bh {
+        if labels[start] != 0 || !selected(start) {
+            continue;
+        }
+        bounds.push(Rect { x0: u32::MAX, y0: u32::MAX, x1: 0, y1: 0 });
+        let id = bounds.len() as u32;
+        let r = bounds.last_mut().expect("just pushed");
+        labels[start] = id;
+        stack.push(start);
+        while let Some(i) = stack.pop() {
+            let (x, y) = (i % bw, i / bw);
+            *r = Rect { x0: r.x0.min(x as u32), y0: r.y0.min(y as u32), x1: r.x1.max(x as u32 + 1), y1: r.y1.max(y as u32 + 1) };
+            for ny in y.saturating_sub(1)..(y + 2).min(bh) {
+                for nx in x.saturating_sub(1)..(x + 2).min(bw) {
+                    let j = ny * bw + nx;
+                    if labels[j] == 0 && selected(j) {
+                        labels[j] = id;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+    }
+    (labels, bounds)
 }
 
 /// Luma of encoded RGB (Rec. 709 weights).
@@ -396,8 +447,9 @@ pub fn auto_margin(long_side: u32) -> u32 {
 
 /// Grows a cleaned removal mask so its edge lands on clean surface instead of the object's rim or
 /// its cast shadow. With `include_shadow` it first grows into connected pixels darker than the lit
-/// surface 30-60 px outside the margin, at most 15 % of the selection's long side, then adds
-/// `margin` px all round. Grown pixels are fully selected.
+/// surface 30-60 px outside the margin, at most 15 % of the long side of the object (connected
+/// part of the selection) it starts from, then adds `margin` px all round. Grown pixels are fully
+/// selected.
 pub fn grow_removal_mask(image: &RgbFrame, mask: &GrayImage, margin: u32, include_shadow: bool) -> GrayImage {
     // Encoded-luma ratio below which a pixel counts as shadow (about 0.5 in linear light).
     const SHADOW_RATIO: f32 = 0.75;
@@ -408,13 +460,27 @@ pub fn grow_removal_mask(image: &RgbFrame, mask: &GrayImage, margin: u32, includ
     if margin == 0 && !include_shadow {
         return mask.clone();
     }
-    let cap = if include_shadow { (b.width().max(b.height()) as f32 * 0.15).ceil() as u32 } else { 0 };
+    // Each object's cap comes from its own size, so two small objects far apart don't each get
+    // a cap sized to the span between them.
+    let (labels, objects) = if include_shadow { label_components(mask, b) } else { (Vec::new(), Vec::new()) };
+    let caps: Vec<u32> = std::iter::once(0).chain(objects.iter().map(|o| (o.width().max(o.height()) as f32 * 0.15).ceil() as u32)).collect();
+    let cap = caps.iter().copied().max().unwrap_or(0);
     let reach = (margin + cap + margin).max(margin + RING.1) + 2;
     let win = b.expand(reach, w, h);
     let (ww, wh) = (win.width() as usize, win.height() as usize);
     let at = |i: usize| (win.x0 + (i % ww) as u32, win.y0 + (i / ww) as u32);
     let selected: Vec<bool> = (0..ww * wh).map(at).map(|(x, y)| mask.get_pixel(x, y)[0] > 0).collect();
-    let d0 = distance_to(&selected, ww, wh, reach);
+    let mut d0: Vec<u32> = selected.iter().map(|&s| if s { 0 } else { reach }).collect();
+    // The object each pixel is nearest to.
+    let mut owner: Vec<u32> = if include_shadow {
+        (0..ww * wh)
+            .map(at)
+            .map(|(x, y)| if (b.x0..b.x1).contains(&x) && (b.y0..b.y1).contains(&y) { labels[((y - b.y0) * b.width() + x - b.x0) as usize] } else { 0 })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    chamfer(&mut d0, include_shadow.then_some(owner.as_mut_slice()), ww, wh);
     let mut grown: Vec<bool> = d0.iter().map(|&d| d <= margin).collect();
     if include_shadow {
         let lum = li_raster::GrayFrame::from_fn(ww, wh, |x, y| luma(image.get(win.x0 as usize + x, win.y0 as usize + y))).gaussian(1.5);
@@ -439,7 +505,7 @@ pub fn grow_removal_mask(image: &RgbFrame, mask: &GrayImage, margin: u32, includ
                         continue;
                     }
                     let j = ny * ww + nx;
-                    if !grown[j] && d0[j] <= margin + cap && (lum.data[j] as f64) < SHADOW_RATIO as f64 * lit_level(j) {
+                    if !grown[j] && d0[j] <= margin + caps[owner[j] as usize] && (lum.data[j] as f64) < SHADOW_RATIO as f64 * lit_level(j) {
                         grown[j] = true;
                         queue.push_back(j);
                     }
@@ -807,6 +873,33 @@ mod tests {
         let b = bbox(&grown, 0).unwrap();
         assert!(b.y1 <= 160 + 6 + 30 + 6 + 1, "growth past the cap: {b:?}");
         assert!(b.y1 >= 160 + 30, "shadow within the cap is included: {b:?}");
+    }
+
+    #[test]
+    fn grow_caps_each_object_by_its_own_size() {
+        // Two 40x20 objects far apart, each with a 120 px shadow below it.
+        let (w, h) = (1300usize, 300usize);
+        let object = |x: usize, y: usize| (80..100).contains(&y) && ((100..140).contains(&x) || (1160..1200).contains(&x));
+        let shadow = |x: usize, y: usize| (100..220).contains(&y) && ((100..140).contains(&x) || (1160..1200).contains(&x));
+        let image = RgbFrame::from_fn(w, h, |x, y| {
+            let lit = 0.62 + 0.03 * ((x as f32 * 0.31).sin() + (y as f32 * 0.17).cos());
+            if object(x, y) {
+                [0.3, 0.3, 0.34]
+            } else if shadow(x, y) {
+                [lit * 0.4; 3]
+            } else {
+                [lit, lit * 0.97, lit * 0.9]
+            }
+        });
+        let mask = GrayImage::from_fn(w as u32, h as u32, |x, y| Luma([if object(x as usize, y as usize) { 255 } else { 0 }]));
+        let grown = grow_removal_mask(&image, &mask, 6, true);
+        // Cap: 15 % of each object's 40 px long side = 6 px of shadow, then the margin.
+        for x0 in [100u32, 1160] {
+            let half = GrayImage::from_fn(w as u32, h as u32, |x, y| Luma([if (x0 - 20..x0 + 60).contains(&x) { grown.get_pixel(x, y)[0] } else { 0 }]));
+            let b = bbox(&half, 0).unwrap();
+            assert!(b.y1 <= 100 + 6 + 6 + 6 + 1, "object at x {x0} grew past its own cap: {b:?}");
+            assert!(b.y1 >= 100 + 6, "object at x {x0} lost its shadow within the cap: {b:?}");
+        }
     }
 
     #[test]
