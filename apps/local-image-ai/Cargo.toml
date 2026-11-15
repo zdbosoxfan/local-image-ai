@@ -1,0 +1,24 @@
+[package]
+name = "local-image-ai"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Local Image AI: remove, cut out, upscale, generate and edit photos with local models"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+eframe = { workspace = true, features = ["wgpu", "accesskit", "wayland", "x11"] }
+egui.workspace = true
+li-ai.workspace = true
+li-ai-doc = { path = "../../crates/li-ai-doc" }
+li-canvas.workspace = true
+li-i18n.workspace = true
+li-ui-kit.workspace = true
+photocraft-codecs.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+egui_kittest = { workspace = true, features = ["eframe"] }
