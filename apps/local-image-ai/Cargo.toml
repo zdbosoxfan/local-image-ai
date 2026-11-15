@@ -18,6 +18,7 @@ li-ai.workspace = true
 li-ai-doc = { path = "../../crates/li-ai-doc" }
 li-ai-ui = { path = "../../crates/li-ai-ui" }
 li-canvas.workspace = true
+li-fs.workspace = true
 li-i18n.workspace = true
 li-matte = { path = "../../crates/li-matte" }
 li-raster = { path = "../../crates/li-raster" }

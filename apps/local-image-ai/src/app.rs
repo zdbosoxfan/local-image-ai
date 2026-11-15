@@ -195,7 +195,7 @@ impl App {
     /// Writes the active document flattened; returns where it went.
     pub fn save(&mut self, mode: SaveMode) -> anyhow::Result<PathBuf> {
         let open = self.state.doc().ok_or_else(|| anyhow::anyhow!("open an image first"))?;
-        let path = io::save(open, mode, self.state.settings.disclose_ai)?;
+        let path = io::save(open, mode, self.state.settings.ai_disclosure)?;
         if let Some(open) = self.state.doc_mut() {
             open.path = Some(path.clone());
         }
@@ -227,6 +227,7 @@ impl eframe::App for App {
         }
         shortcuts::handle(&ctx, self);
         shell::show(ui, self);
+        crate::settings::show(&ctx, &mut self.state.settings);
         for path in ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).collect::<Vec<_>>()) {
             if let Err(error) = self.open(&path) {
                 self.state.last = Some(Finished { label: path.display().to_string(), elapsed: Duration::ZERO, error: Some(error) });
