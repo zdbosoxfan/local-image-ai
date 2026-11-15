@@ -42,7 +42,7 @@ pub struct Status {
     answered_once: bool,
     /// What the last Eject, Start or Stop led to, at the left of the bar.
     note: Option<String>,
-    /// The job running now or last, for its failure message and the retry button.
+    /// The job running now or the one that just ended, for its failure message and retry button.
     run: Option<Watched>,
     worker: Option<Worker>,
 }
@@ -51,8 +51,12 @@ struct Watched {
     started: Instant,
     /// The workspace that started it; a retry goes back there.
     kind: JobKind,
+    label: String,
     /// The last sampling step it reported, to say where it failed.
     step: Option<(u32, u32)>,
+    /// Set when it ends: how long its `Finished` says it took. With the label this tells its
+    /// `Finished` apart from a later one in `state.last`, such as a file that would not open.
+    ended: Option<Duration>,
 }
 
 impl Status {
@@ -80,8 +84,11 @@ pub fn bar(ui: &mut egui::Ui, state: &mut AppState) {
     let reports: Vec<_> = std::iter::from_fn(|| worker.try_report()).collect();
     for report in reports {
         match report.done {
-            Some(Done::Unloaded { retry: true }) => rerun(state),
-            Some(Done::Unloaded { retry: false }) => state.status.note = Some(tl!("Models unloaded.").into()),
+            Some(Done::Unloaded { retry }) => {
+                if !(retry && rerun(state)) {
+                    state.status.note = Some(tl!("Models unloaded.").into());
+                }
+            }
             Some(Done::Started(name)) => state.status.note = Some(li_i18n::fmt(tl!("Starting {name}..."), &[("name", &name)])),
             Some(Done::Failed(message)) => state.status.note = Some(message),
             None => {}
@@ -169,16 +176,34 @@ pub fn bar(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
-/// Keeps track of the running job: which workspace started it and how far it got.
+/// Keeps track of the running job: which workspace started it, how far it got and how it ended.
 fn watch_running(ui: &egui::Ui, state: &mut AppState) {
-    let Some(running) = &state.running else { return };
+    let Some(running) = &state.running else {
+        if let Some(watched) = &mut state.status.run
+            && watched.ended.is_none()
+        {
+            // The app files a job's `Finished` the frame it ends, before the bar draws.
+            match &state.last {
+                Some(last) if last.label == watched.label => watched.ended = Some(last.elapsed),
+                _ => state.status.run = None,
+            }
+        }
+        return;
+    };
     let step = running.control.progress().step;
     match &mut state.status.run {
         Some(watched) if watched.started == running.started => watched.step = step.or(watched.step),
         // A job just started from the active workspace.
-        _ => state.status.run = Some(Watched { started: running.started, kind: state.job, step }),
+        _ => state.status.run = Some(Watched { started: running.started, kind: state.job, label: running.label.clone(), step, ended: None }),
     }
     ui.ctx().request_repaint_after(Duration::from_millis(250));
+}
+
+/// The workspace to retry in when `state.last` is the watched job's own ending; a file that would
+/// not open or a job that refused to start has nothing to retry.
+fn retry_kind(state: &AppState) -> Option<JobKind> {
+    let (watched, last) = (state.status.run.as_ref()?, state.last.as_ref()?);
+    (watched.ended == Some(last.elapsed) && watched.label == last.label).then_some(watched.kind)
 }
 
 struct Failure {
@@ -230,9 +255,9 @@ fn failure_card(ui: &egui::Ui, state: &mut AppState, failure: &Failure, t: &Toke
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if secondary_button(ui, tl!("Dismiss"), 0.0).clicked() {
                         state.last = None;
+                        state.status.run = None;
                     }
-                    // A failure from before this bar saw any job has no workspace to retry in.
-                    if state.status.run.is_none() {
+                    if retry_kind(state).is_none() {
                         return;
                     }
                     if failure.out_of_memory {
@@ -251,13 +276,16 @@ fn failure_card(ui: &egui::Ui, state: &mut AppState, failure: &Failure, t: &Toke
     });
 }
 
-/// Runs the failed job again from its own workspace, on the selection it kept.
-fn rerun(state: &mut AppState) {
-    let Some(kind) = state.status.run.as_ref().map(|r| r.kind) else { return };
+/// Runs the failed job again from its own workspace, on the selection it kept, if its failure is
+/// still showing; says whether it did.
+fn rerun(state: &mut AppState) -> bool {
+    let Some(kind) = retry_kind(state) else { return false };
     state.job = kind;
     state.last = None;
+    state.status.run = None;
     state.status.note = None;
     state.run_requested = true;
+    true
 }
 
 /// The engine state: a dot (a ring when off) and its words.
@@ -279,7 +307,7 @@ fn readings(probe: &Probe, t: &Tokens) -> LayoutJob {
     let gpu = probe.gpu_load.map_or_else(|| tl!("n/a").into(), |load| format!("{load}%"));
     job.append(&li_i18n::fmt(tl!("GPU {load} | GPU memory in use (all apps) "), &[("load", &gpu)]), 0.0, plain.clone());
     let full = probe.vram.is_some_and(|(used, total)| used.saturating_mul(4) >= total.saturating_mul(3));
-    job.append(&usage(probe.vram, 1), 0.0, TextFormat { color: if full { t.library.caution } else { t.text_faint }, ..plain.clone() });
+    job.append(&usage(probe.vram, 1), 0.0, TextFormat { color: if full { t.warning } else { t.text_faint }, ..plain.clone() });
     job.append(&li_i18n::fmt(tl!(" | RAM {ram}"), &[("ram", &usage(probe.ram, 0))]), 0.0, plain);
     job
 }

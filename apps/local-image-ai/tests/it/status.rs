@@ -16,12 +16,12 @@ use local_image_ai::status::Engine;
 static SERVICE: Mutex<()> = Mutex::new(());
 
 /// Holds the shared address on `host` until dropped.
-struct Service {
+pub(crate) struct Service {
     _turn: MutexGuard<'static, ()>,
 }
 
 impl Service {
-    fn point_at(host: &str) -> Self {
+    pub(crate) fn point_at(host: &str) -> Self {
         let guard = SERVICE.lock().unwrap_or_else(PoisonError::into_inner);
         li_ai::set_service_override(Some(host.to_owned()));
         Self { _turn: guard }
@@ -44,7 +44,7 @@ fn until<S>(h: &mut Harness<'_, S>, what: &str, done: impl Fn(&Harness<'_, S>) -
     }
 }
 
-fn free_address() -> String {
+pub(crate) fn free_address() -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.local_addr().unwrap().to_string()
 }
@@ -101,6 +101,8 @@ fn stop_ends_the_running_job_and_says_the_image_is_unchanged() {
     let mock = MockComfy::start().unwrap();
     let _service = Service::point_at(mock.host());
     let mut h = Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(|cc| App::new(cc));
+    // The first probe changes the readings' width, which moves Stop; click after it lands.
+    until(&mut h, "ComfyUI ready", |h| h.query_by_label("ComfyUI ready").is_some());
     let ctx = h.ctx.clone();
     h.state_mut().state.running = Some(Running::spawn(&ctx, "AI Remove".into(), |control| {
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -116,4 +118,32 @@ fn stop_ends_the_running_job_and_says_the_image_is_unchanged() {
     h.step();
     assert!(h.query_by_label("Stopped. The image is unchanged.").is_some());
     assert!(h.state().state.last.is_none(), "a stop is not a failure");
+}
+
+#[test]
+fn a_failure_that_was_not_the_watched_job_offers_no_retry() {
+    let mock = MockComfy::start().unwrap();
+    let _service = Service::point_at(mock.host());
+    let mut h = Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(|cc| App::new(cc));
+    let ctx = h.ctx.clone();
+    let (fail, wait_for_fail) = mpsc::channel::<()>();
+    h.state_mut().state.running = Some(Running::spawn(&ctx, "AI Remove".into(), move |_| {
+        wait_for_fail.recv()?;
+        anyhow::bail!("the sampler gave up")
+    }));
+    h.step();
+    fail.send(()).unwrap();
+    until(&mut h, "the failure", |h| h.query_by_label("AI Remove failed.").is_some());
+    assert!(h.query_by_label("Try again").is_some(), "the watched job's own failure can be retried");
+    // The card's first frame only sizes it; click where it settles.
+    h.step();
+    h.get_by_label("Dismiss").click();
+    until(&mut h, "the dismissal", |h| h.state().state.last.is_none());
+
+    h.get_by_label("Upscale").click();
+    until(&mut h, "the Upscale workspace", |h| h.state().state.job == JobKind::Upscale);
+    h.state_mut().state.run_requested = true;
+    until(&mut h, "Upscale refusing to start", |h| h.query_by_label("Upscale failed.").is_some());
+    assert!(h.query_by_label("Try again").is_none(), "a job that never ran has nothing to retry");
+    assert_eq!(h.state().state.job, JobKind::Upscale);
 }

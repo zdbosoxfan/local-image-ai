@@ -170,9 +170,11 @@ fn start(child: &Mutex<Option<Child>>) -> Done {
             li_i18n::tl!("No ComfyUI installation found. Start ComfyUI yourself, or choose its folder in Local Image's AI settings, then Check again.").into(),
         );
     };
+    // Held across the spawn so a window closing meanwhile waits and then stops the new process.
+    let mut slot = child.lock().unwrap_or_else(PoisonError::into_inner);
     match li_ai::setup::start(&installation, &settings) {
         Ok(process) => {
-            *child.lock().unwrap_or_else(PoisonError::into_inner) = Some(process);
+            *slot = Some(process);
             Done::Started(installation.label())
         }
         Err(e) => Done::Failed(format!("{e:#}")),
