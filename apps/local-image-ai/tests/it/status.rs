@@ -44,6 +44,11 @@ fn until<S>(h: &mut Harness<'_, S>, what: &str, done: impl Fn(&Harness<'_, S>) -
     }
 }
 
+/// The bar and, with no image open, the start screen's engine panel both say so.
+fn ready(h: &Harness<'_, App>) -> bool {
+    h.query_all_by_label("ComfyUI ready").count() == 2
+}
+
 pub(crate) fn free_address() -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.local_addr().unwrap().to_string()
@@ -60,7 +65,7 @@ fn the_bar_follows_comfyui_from_off_to_ready_to_unreachable_and_ejects() {
 
     let mock = MockComfy::start_on(&address).unwrap();
     h.get_by_label("Check again").click();
-    until(&mut h, "ComfyUI ready", |h| h.query_by_label("ComfyUI ready").is_some());
+    until(&mut h, "ComfyUI ready", ready);
     assert!(h.query_by_label_contains("GPU memory in use (all apps) 4.0 / 32 GB").is_some(), "the mock's 28 of 32 GiB free");
 
     h.get_by_label("Eject").click();
@@ -76,7 +81,7 @@ fn out_of_gpu_memory_says_where_and_unload_and_retry_reruns_the_job_in_its_works
     let mock = MockComfy::start().unwrap();
     let _service = Service::point_at(mock.host());
     let mut h = Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(|cc| App::new(cc));
-    until(&mut h, "ComfyUI ready", |h| h.query_by_label("ComfyUI ready").is_some());
+    until(&mut h, "ComfyUI ready", ready);
 
     let (fail, wait_for_fail) = mpsc::channel::<()>();
     let ctx = h.ctx.clone();
@@ -102,7 +107,7 @@ fn stop_ends_the_running_job_and_says_the_image_is_unchanged() {
     let _service = Service::point_at(mock.host());
     let mut h = Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(|cc| App::new(cc));
     // The first probe changes the readings' width, which moves Stop; click after it lands.
-    until(&mut h, "ComfyUI ready", |h| h.query_by_label("ComfyUI ready").is_some());
+    until(&mut h, "ComfyUI ready", ready);
     let ctx = h.ctx.clone();
     h.state_mut().state.running = Some(Running::spawn(&ctx, "AI Remove".into(), |control| {
         let deadline = Instant::now() + Duration::from_secs(10);

@@ -1,33 +1,15 @@
 //! The Edit job against the mock ComfyUI, driven through the window.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use li_ai::mock::MockComfy;
 use local_image_ai::App;
 use photocraft_codecs::{ChannelLayout, Image};
 
-/// The service override is process-wide, so tests that set it take turns, and dropping this
-/// clears it even when the test panics.
-struct Service(#[allow(dead_code, reason = "held for the lock, never read")] MutexGuard<'static, ()>);
-
-impl Service {
-    fn mock(comfy: &MockComfy) -> Self {
-        static LOCK: Mutex<()> = Mutex::new(());
-        let lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-        li_ai::set_service_override(Some(comfy.host().to_owned()));
-        Self(lock)
-    }
-}
-
-impl Drop for Service {
-    fn drop(&mut self) {
-        li_ai::set_service_override(None);
-    }
-}
+use crate::status::Service;
 
 fn harness() -> Harness<'static, App> {
     Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(|cc| App::new(cc))
@@ -36,7 +18,8 @@ fn harness() -> Harness<'static, App> {
 /// Opens Edit, types the instruction and runs it to the end.
 fn apply(h: &mut Harness<'_, App>, instruction: &str) {
     h.run();
-    h.get_by_label("Edit").click();
+    // The Edit menu shares the label; the workspace pill is the toggle.
+    h.get_all_by_label("Edit").find(|n| n.accesskit_node().toggled().is_some()).expect("the Edit workspace").click();
     h.run();
     h.get_by_role(Role::MultilineTextInput).focus();
     h.run();
@@ -62,7 +45,7 @@ fn finish(h: &mut Harness<'_, App>) {
 fn an_edit_changes_only_the_selection_and_try_again_adds_a_candidate() {
     let comfy = MockComfy::start().unwrap();
     comfy.delay_ms.store(20, std::sync::atomic::Ordering::SeqCst);
-    let _service = Service::mock(&comfy);
+    let _service = Service::point_at(comfy.host());
     let mut h = harness();
     // Dark left of x = 240, bright from it, so a patch taken from the wrong place shows.
     let samples: Vec<u16> = (0..600 * 400).flat_map(|i| [if i % 600 < 240 { 0x2000 } else { 0xe000 }; 3]).collect();
@@ -108,7 +91,7 @@ fn an_edit_changes_only_the_selection_and_try_again_adds_a_candidate() {
 #[test]
 fn an_edit_without_a_selection_changes_the_whole_image() {
     let comfy = MockComfy::start().unwrap();
-    let _service = Service::mock(&comfy);
+    let _service = Service::point_at(comfy.host());
     let mut h = harness();
     let base = Image::from_u16(300, 200, ChannelLayout::Rgb, &vec![0x8000; 300 * 200 * 3]).unwrap();
     h.state_mut().state.add_doc("patio.tif".into(), None, base.clone()).unwrap();

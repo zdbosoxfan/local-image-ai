@@ -97,16 +97,8 @@ fn quick_heal_fills_exactly_the_selection_and_try_again_adds_a_candidate() {
 
 #[test]
 fn ai_remove_runs_klein_through_comfyui_on_exactly_the_selection() {
-    /// Resets the process-wide override even when the test panics, so other tests see no mock.
-    struct Override;
-    impl Drop for Override {
-        fn drop(&mut self) {
-            li_ai::set_service_override(None);
-        }
-    }
     let server = MockComfy::start().unwrap();
-    li_ai::set_service_override(Some(server.host().into()));
-    let _override = Override;
+    let _service = crate::status::Service::point_at(server.host());
     let mut h = harness();
     h.key_press(egui::Key::Enter);
     wait_for_job(&mut h);

@@ -13,7 +13,7 @@ use local_image_ai::jobs::{JobKind, generate};
 #[test]
 fn drafts_arrive_one_seed_apart_at_half_the_requested_size() {
     let server = MockComfy::start().unwrap();
-    li_ai::set_service_override(Some(server.host().to_owned()));
+    let service = crate::status::Service::point_at(server.host());
     let mut h = Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(|cc| App::new(cc));
     h.run();
     h.get_by_label("Generate").click();
@@ -33,7 +33,7 @@ fn drafts_arrive_one_seed_apart_at_half_the_requested_size() {
         h.step();
     }
     h.step();
-    li_ai::set_service_override(None);
+    drop(service);
     let app = h.state();
     assert!(app.state.last.as_ref().is_some_and(|f| f.error.is_none()), "{:?}", app.state.last.as_ref().and_then(|f| f.error.as_ref()));
     assert!(app.state.docs.is_empty(), "drafts wait to be picked instead of opening");

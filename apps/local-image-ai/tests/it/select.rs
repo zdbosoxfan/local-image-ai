@@ -17,7 +17,8 @@ fn a_brush_stroke_on_the_canvas_is_undoable_while_a_job_runs() {
         finished.recv()?;
         anyhow::bail!("stopped by the test")
     }));
-    h.run();
+    // The status bar animates while a job runs, so the frames never settle for run().
+    h.run_steps(2);
 
     // The fitted image fills the middle of the canvas; the Remove workspace starts on the brush.
     h.drag_at(egui::pos2(700.0, 450.0));
