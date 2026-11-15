@@ -18,6 +18,7 @@ li-canvas.workspace = true
 li-i18n.workspace = true
 li-ui-kit.workspace = true
 photocraft-codecs.workspace = true
+rfd.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

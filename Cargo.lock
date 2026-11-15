@@ -4354,6 +4354,7 @@ dependencies = [
  "li-i18n",
  "li-ui-kit",
  "photocraft-codecs",
+ "rfd",
  "serde_json",
 ]
 
