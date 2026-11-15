@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Local Image AI
+GenericName=AI Image Editor
+Comment=Remove, cut out, upscale, generate and edit photos with local models
+Exec=local-image-ai
+Icon=io.github.zdbosoxfan.LocalImageAI
+Terminal=false
+Categories=Graphics;2DGraphics;RasterGraphics;Photography;
+Keywords=photo;picture;remove;cutout;upscale;generate;AI;
+StartupWMClass=io.github.zdbosoxfan.LocalImageAI
