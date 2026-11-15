@@ -7,6 +7,8 @@ use crate::io::SaveMode;
 pub struct Settings {
     /// What Save does; the other mode has its own shortcut.
     pub save: SaveMode,
+    /// Saving records generative-AI use in the file (IPTC DigitalSourceType); off by default.
+    pub disclose_ai: bool,
 }
 
 impl Settings {

@@ -4365,6 +4365,7 @@ name = "local-image-ai"
 version = "0.8.0-alpha"
 dependencies = [
  "anyhow",
+ "dirs",
  "eframe",
  "egui",
  "egui_kittest",
@@ -4374,7 +4375,9 @@ dependencies = [
  "li-canvas",
  "li-i18n",
  "li-ui-kit",
+ "lightcraft-meta",
  "lightcraft-sysmem",
+ "lightcraft-tiff",
  "log",
  "photocraft-codecs",
  "pollster 1.0.1",

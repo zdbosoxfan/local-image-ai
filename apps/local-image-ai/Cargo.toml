@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+dirs.workspace = true
 eframe = { workspace = true, features = ["wgpu", "accesskit", "wayland", "x11"] }
 egui.workspace = true
 li-ai.workspace = true
@@ -18,7 +19,9 @@ li-ai-ui = { path = "../../crates/li-ai-ui" }
 li-canvas.workspace = true
 li-i18n.workspace = true
 li-ui-kit = { workspace = true, features = ["rfd"] }
+lightcraft-meta.workspace = true
 lightcraft-sysmem.workspace = true
+lightcraft-tiff.workspace = true
 log.workspace = true
 photocraft-codecs.workspace = true
 pollster.workspace = true

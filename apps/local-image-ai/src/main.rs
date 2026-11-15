@@ -19,7 +19,9 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             li_ui_kit::dialog_filter::set_async_dialog_parent(rfd::AsyncFileDialog::new().set_parent(cc));
-            Ok(Box::new(local_image_ai::App::new(cc)))
+            let mut app = local_image_ai::App::new(cc);
+            app.start_autosave();
+            Ok(Box::new(app))
         }),
     )
 }

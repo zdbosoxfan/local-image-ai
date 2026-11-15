@@ -13,6 +13,7 @@ use li_ai_doc::Document;
 use photocraft_codecs::Image;
 use serde_json::Value;
 
+use crate::io::autosave::Autosave;
 use crate::io::{self, SaveMode};
 use crate::jobs::{JobKind, Jobs};
 use crate::models::Models;
@@ -161,12 +162,24 @@ pub struct Finished {
 pub struct App {
     pub state: AppState,
     pub jobs: Jobs,
+    /// Crash recovery; `None` until [`App::start_autosave`], so tests keep out of the user's
+    /// state folder.
+    pub autosave: Option<Autosave>,
     pub(crate) shell: Shell,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        Self { state: AppState::new(Settings::load()), jobs: Jobs::default(), shell: Shell::new(cc) }
+        Self { state: AppState::new(Settings::load()), jobs: Jobs::default(), autosave: None, shell: Shell::new(cc) }
+    }
+
+    /// Starts crash recovery in the user's state folder; the restore prompt shows on the next frame
+    /// if an earlier session ended without closing.
+    pub fn start_autosave(&mut self) {
+        match Autosave::start() {
+            Ok(autosave) => self.autosave = Some(autosave),
+            Err(error) => self.state.last = Some(Finished { label: li_i18n::tl!("Autosave").to_owned(), elapsed: Duration::ZERO, error: Some(error) }),
+        }
     }
 
     pub fn open(&mut self, path: &Path) -> anyhow::Result<()> {
@@ -179,7 +192,7 @@ impl App {
     /// Writes the active document flattened; returns where it went.
     pub fn save(&mut self, mode: SaveMode) -> anyhow::Result<PathBuf> {
         let open = self.state.doc().ok_or_else(|| anyhow::anyhow!("open an image first"))?;
-        let path = io::save(open, mode)?;
+        let path = io::save(open, mode, self.state.settings.disclose_ai)?;
         if let Some(open) = self.state.doc_mut() {
             open.path = Some(path.clone());
         }
@@ -203,6 +216,12 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.state.poll();
         let ctx = ui.ctx().clone();
+        if let Some(autosave) = &mut self.autosave {
+            autosave.prompt(&ctx, &mut self.state);
+            if let Err(error) = autosave.tick(&self.state.docs) {
+                self.state.last = Some(Finished { label: li_i18n::tl!("Autosave").to_owned(), elapsed: Duration::ZERO, error: Some(error) });
+            }
+        }
         shortcuts::handle(&ctx, self);
         shell::show(ui, self);
         for path in ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).collect::<Vec<_>>()) {
@@ -212,6 +231,13 @@ impl eframe::App for App {
         }
         if std::mem::take(&mut self.state.run_requested) {
             self.run_job(&ctx);
+        }
+    }
+
+    fn on_exit(&mut self) {
+        if let Some(autosave) = &mut self.autosave {
+            // A folder that stays is offered back at the next start, which loses nothing.
+            autosave.close().unwrap_or(());
         }
     }
 }
