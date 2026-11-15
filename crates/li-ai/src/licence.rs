@@ -37,7 +37,7 @@ pub enum ClientUse {
 
 impl ClientUse {
     /// Higher is stricter; a lower revenue threshold is stricter than a higher one.
-    fn strictness(&self) -> (u8, u64) {
+    pub fn strictness(&self) -> (u8, u64) {
         match self {
             Self::Cleared => (0, 0),
             Self::ClearedUnder { revenue_usd } => (1, u64::MAX - revenue_usd),

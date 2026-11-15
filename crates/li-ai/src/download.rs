@@ -401,6 +401,10 @@ struct TargetLock {
 }
 
 impl TargetLock {
+    fn for_target(dir: &Path, name: &str) -> Result<Self> {
+        Self::acquire(dir.join(format!(".{name}.local-image.lock")), name)
+    }
+
     fn acquire(path: PathBuf, name: &str) -> Result<Self> {
         let busy = || anyhow::anyhow!("{name} is already being downloaded by another Local Image window. Wait for it to finish, then try again.");
         // A holder unlinks the file before unlocking: a lock taken on an unlinked file is stale.
@@ -441,6 +445,27 @@ fn same_file(file: &std::fs::File, path: &Path) -> bool {
 #[cfg(not(unix))]
 fn same_file(_: &std::fs::File, path: &Path) -> bool {
     path.exists()
+}
+
+/// The partial file of a download of `name` into `dir`.
+fn partial_path(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!(".{name}.local-image.part"))
+}
+
+/// Removes what a paused download of `dest` kept (the partial file and its resume record).
+pub fn discard_partial(dest: &Path) -> Result<()> {
+    let dir = dest.parent().context("destination has no folder")?;
+    let name = dest.file_name().and_then(|n| n.to_str()).context("destination has no file name")?;
+    let _lock = TargetLock::for_target(dir, name)?;
+    let path = partial_path(dir, name);
+    for path in [path.with_extension("part.json"), path] {
+        if let Err(e) = std::fs::remove_file(&path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(e.into());
+        }
+    }
+    Ok(())
 }
 
 /// Why an attempt stopped short: a dropped connection may be resumed, anything else may not.
@@ -611,11 +636,11 @@ pub fn download_file_with(url: &str, dest: &Path, bytes: u64, sha256: &str, toke
     std::fs::create_dir_all(dir)?;
     let name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     // Declared before the partial: unwind removes the partial before releasing the lock.
-    let _lock = TargetLock::acquire(dir.join(format!(".{name}.local-image.lock")), name)?;
+    let _lock = TargetLock::for_target(dir, name)?;
     if dest.exists() {
         bail!("{} already exists", dest.display());
     }
-    let mut partial = Partial::open(dir.join(format!(".{name}.local-image.part")), bytes, sha256)?;
+    let mut partial = Partial::open(partial_path(dir, name), bytes, sha256)?;
     let needed = (bytes - partial.done).checked_add(256 << 20).context("Download size exceeds the supported range")?;
     if let Some(free) = free_space(dir)
         && free < needed

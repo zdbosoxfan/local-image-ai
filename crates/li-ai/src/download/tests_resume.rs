@@ -178,3 +178,16 @@ fn a_paused_download_keeps_its_bytes_and_the_next_one_continues() {
     assert_eq!(names(&dir), ["weights.bin"]);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Cancelling a paused download throws away what it kept, and nothing else in the folder.
+#[test]
+fn discarding_a_paused_download_removes_its_partial_and_record() {
+    let dir = directory();
+    std::fs::write(dir.join(".weights.bin.local-image.part"), b"abcd").unwrap();
+    std::fs::write(dir.join(".weights.bin.local-image.part.json"), b"{}").unwrap();
+    std::fs::write(dir.join("other.bin"), b"keep").unwrap();
+    discard_partial(&dir.join("weights.bin")).unwrap();
+    assert_eq!(names(&dir), ["other.bin"]);
+    discard_partial(&dir.join("weights.bin")).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
