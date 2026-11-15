@@ -1,5 +1,6 @@
-//! Edit: an instruction edit with an edit-capable model, limited to the selection, with other
-//! open images as references. Each run adds one candidate; Try again adds another with a new seed.
+//! Edit: an instruction edit with an edit-capable model; a selection, when there is one, limits
+//! the change. Other open images can go as references. Each run adds one candidate; Try again adds
+//! another with a new seed.
 
 use anyhow::Context as _;
 use image::{GrayImage, RgbaImage, imageops};
@@ -108,7 +109,10 @@ impl Job for Edit {
         let open = state.doc_mut().context("Open an image first.")?;
         let job = match top_edit_layer(&open.doc).filter(|_| retry).map(|l| l.id) {
             Some(layer) => open.doc.retry_job(layer)?,
-            None => open.doc.start_job(li_ai_doc::JobKind::Edit)?,
+            None => match open.doc.start_job(li_ai_doc::JobKind::Edit) {
+                Err(li_ai_doc::Error::EmptyMask) => open.doc.start_whole_job(li_ai_doc::JobKind::Edit),
+                job => job?,
+            },
         };
         let image = open.doc.flatten_for(&job);
         let frozen = Frozen { doc: open.key, job, image, references, model, instruction, seed: li_ai::ops::new_seed() };
@@ -140,7 +144,7 @@ impl Frozen {
         imageops::replace(&mut selection, &painted, i64::from(x), i64::from(y));
         // The model sees the selection with the inpaint plan's surroundings, so light, scale and
         // perspective match, at a size it works at rather than the whole photo shrunk.
-        let area = li_ai::inpaint::plan(&selection).context("paint a mask over the area to change first")?.context;
+        let area = li_ai::inpaint::plan(&selection).context("the edit area is empty")?.context;
         let source = imageops::crop_imm(&rgba8(&self.image)?, area.x0, area.y0, area.width(), area.height()).to_image();
 
         let mut request = GenerateRequest::new(self.model, self.instruction.clone());
