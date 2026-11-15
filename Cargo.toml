@@ -61,6 +61,7 @@ li-keys = { path = "crates/li-keys" }
 li-i18n = { path = "crates/li-i18n" }
 li-fs = { path = "crates/li-fs" }
 li-color = { path = "crates/li-color" }
+li-canvas = { path = "crates/li-canvas" }
 li-gpu = { path = "crates/li-gpu" }
 li-attributions = { path = "crates/li-attributions" }
 li-seg = { path = "crates/li-seg" }

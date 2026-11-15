@@ -42,7 +42,7 @@ impl CallbackTrait for MoveCallback {
         }
         let Some(res) = resources.get_mut::<Resources>() else { return Vec::new() };
         let size = screen.size_in_pixels;
-        if !res.health.can_present() || size.contains(&0) {
+        if !res.core.health.can_present() || size.contains(&0) {
             return Vec::new();
         }
         let key = self.base.params.view_key;
@@ -62,7 +62,7 @@ impl CallbackTrait for MoveCallback {
             let tile = init_buffer(device, "pc_move_viewport_tile", &f32_bytes(&[r, r].concat()), wgpu::BufferUsages::UNIFORM);
             let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("pc_move_viewport"),
-                layout: &res.tile_bgl,
+                layout: &res.core.tile_bgl,
                 entries: &[
                     wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
                     wgpu::BindGroupEntry { binding: 1, resource: tile.as_entire_binding() },
@@ -71,7 +71,7 @@ impl CallbackTrait for MoveCallback {
             if let Some(old) = res.move_frames.remove(&key) {
                 for key in old.view_keys {
                     if !callbacks.iter().any(|cb| cb.params.view_key == key) {
-                        res.views.remove(&key);
+                        res.core.views.remove(&key);
                     }
                 }
             }
@@ -81,7 +81,7 @@ impl CallbackTrait for MoveCallback {
         if let Some(old) = res.move_frames.get(&key) {
             for old_key in &old.view_keys {
                 if !new_keys.contains(old_key) {
-                    res.views.remove(old_key);
+                    res.core.views.remove(old_key);
                 }
             }
         }
@@ -115,13 +115,13 @@ impl CallbackTrait for MoveCallback {
             pass.set_pipeline(&res.move_plane_pipeline);
             pass.set_viewport(0.0, 0.0, size[0] as f32, size[1] as f32, 0.0, 1.0);
             pass.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
-            pass.set_bind_group(2, &res.identity_lut, &[]);
+            pass.set_bind_group(2, &res.core.identity_lut, &[]);
             for cb in &callbacks {
-                let Some(view) = res.views.get(&cb.params.view_key) else { continue };
+                let Some(view) = res.core.views.get(&cb.params.view_key) else { continue };
                 let scaled = res.scaled_frames.get(&cb.params.view_key).filter(|f| f.source == cb.params.doc && view.frame_data[29] > 1.0);
-                let Some(doc) = scaled.map(|f| &f.textures).or_else(|| res.docs.get(&cb.params.doc)) else { continue };
+                let Some(doc) = scaled.map(|f| &f.textures).or_else(|| res.core.docs.get(&cb.params.doc)) else { continue };
                 pass.set_bind_group(0, &view.bind_group, &[]);
-                let camera = cb.camera(ppp);
+                let camera = cb.view().camera(ppp);
                 for tile in &doc.tiles {
                     let [tx, ty, tw, th] = tile.rect.map(|v| v as f32 / view.frame_data[29]);
                     let bounds = camera.screen_bounds(egui::Rect::from_min_size(egui::pos2(tx, ty), egui::vec2(tw, th)));
@@ -138,11 +138,11 @@ impl CallbackTrait for MoveCallback {
 
     fn paint(&self, info: egui::PaintCallbackInfo, pass: &mut wgpu::RenderPass<'static>, resources: &CallbackResources) {
         let Some(res) = resources.get::<Resources>() else { return };
-        if !res.health.can_present() {
+        if !res.core.health.can_present() {
             return;
         }
         let key = self.base.params.view_key;
-        let (Some(view), Some(frame)) = (res.views.get(&key), res.move_frames.get(&key)) else { return };
+        let (Some(view), Some(frame)) = (res.core.views.get(&key), res.move_frames.get(&key)) else { return };
         let clip = info.clip_rect_in_pixels();
         if clip.width_px <= 0 || clip.height_px <= 0 {
             return;
@@ -151,12 +151,12 @@ impl CallbackTrait for MoveCallback {
         pass.set_scissor_rect(clip.left_px.max(0) as u32, clip.top_px.max(0) as u32, clip.width_px as u32, clip.height_px as u32);
         pass.set_bind_group(0, &view.bind_group, &[]);
         if self.base.params.shadow {
-            pass.set_pipeline(&res.shadow_pipeline);
+            pass.set_pipeline(&res.core.shadow_pipeline);
             pass.draw(0..6, 0..1);
         }
         pass.set_pipeline(&res.move_final_pipeline);
         pass.set_bind_group(1, &frame.bind_group, &[]);
-        pass.set_bind_group(2, res.luts.get(&(self.base.params.doc, self.base.params.output)).unwrap_or(&res.identity_lut), &[]);
+        pass.set_bind_group(2, res.core.luts.get(&(self.base.params.doc, self.base.params.output)).unwrap_or(&res.core.identity_lut), &[]);
         pass.draw(0..6, 0..1);
     }
 }

@@ -8,27 +8,16 @@ pub(super) struct CanvasCallback {
     pub(super) params: ViewParams,
 }
 
-/// Sampling mode: 0 trilinear, 1 bilinear, 2 anti-aliased nearest.
-pub(super) fn filter_mode(scale: f32) -> (f32, f32) {
-    if scale < 0.999 {
-        (0.0, (-scale.log2()).max(0.0))
-    } else if (scale - scale.round()).abs() < 1e-3 || scale >= 2.0 {
-        (2.0, 0.0)
-    } else {
-        (1.0, 0.0)
-    }
-}
-
 impl CanvasCallback {
     pub(super) fn prepare_scaled(&self, device: &wgpu::Device, queue: &wgpu::Queue, screen: &ScreenDescriptor, res: &mut Resources) -> f64 {
         // Scaled projection/compositing is acceleration work; the existing CPU-composited
         // document texture still presents at any zoom while the shared circuit is paused.
-        if !res.health.can_render() {
+        if !res.core.health.can_render() {
             return 1.0;
         }
         use photocraft_geom::Rect;
         use scaled_view::cpu::{ProjectionCache, ViewRequest, scaled_rect};
-        if res.pixel_previews.contains(&self.params.doc) {
+        if res.core.pixel_previews.contains(&self.params.doc) {
             return 1.0;
         }
         let physical = f64::from(self.params.zoom) * f64::from(screen.pixels_per_point);
@@ -44,7 +33,7 @@ impl CanvasCallback {
         {
             return 1.0;
         }
-        let visible = self.camera(screen.pixels_per_point).document_bounds(self.rect * screen.pixels_per_point);
+        let visible = self.view().camera(screen.pixels_per_point).document_bounds(self.rect * screen.pixels_per_point);
         let visible = Rect::new(visible.left().floor() as i32, visible.top().floor() as i32, visible.right().ceil() as i32, visible.bottom().ceil() as i32)
             .intersect(&source.doc.bounds());
         let request = ViewRequest {
@@ -123,7 +112,8 @@ impl CanvasCallback {
             let retained = frame.take().filter(|old| old.source == self.params.doc);
             let (projection, compositor, uploads) =
                 retained.map_or_else(|| (ProjectionCache::default(), None, 0), |old| (old.projection, old.compositor, old.uploads));
-            let textures = DocTextures::region(device, res, [canvas.width(), canvas.height()], SIDE as u32, format, rect, 1);
+            let region = [rect.x0, rect.y0, rect.x1, rect.y1].map(|v| v as u32);
+            let textures = DocTextures::region(device, &res.core, [canvas.width(), canvas.height()], SIDE as u32, format, region, 1);
             frame = Some(ScaledFrame {
                 source: self.params.doc,
                 previous: source_doc.clone(),
@@ -223,7 +213,7 @@ impl CanvasCallback {
         });
         let mut ok = false;
         if let (Some(comp), Some(pipe)) = (&mut compositor, pipe) {
-            comp.set_health(res.health.clone());
+            comp.set_health(res.core.health.clone());
             if let Some(b) = res.compositor_budget {
                 comp.set_memory_budget(b / cache_count as u64);
             }
@@ -287,7 +277,7 @@ impl CanvasCallback {
             }
             frame.textures.write(queue, [changed.x0 as u32, changed.y0 as u32], [changed.width(), changed.height()], changed.width(), &texels(format, &pixels));
         }
-        frame.textures.regenerate_mips(device, queue, res, [changed.x0 as u32, changed.y0 as u32, changed.x1 as u32, changed.y1 as u32]);
+        frame.textures.regenerate_mips(device, queue, &res.core, [changed.x0 as u32, changed.y0 as u32, changed.x1 as u32, changed.y1 as u32]);
         frame.rebuilds = frame.projection.rebuilds;
         frame.projection_failed = false;
         frame.dependencies = dependencies;
@@ -297,69 +287,8 @@ impl CanvasCallback {
         scale
     }
 
-    pub(super) fn camera(&self, ppp: f32) -> crate::view_camera::Camera {
-        let p = &self.params;
-        crate::view_camera::Camera::new(self.rect, p.zoom, p.center, p.flip, p.rotation).device_pixels(ppp)
-    }
-
-    /// Shared device mapping, including legacy pixel-aligned upright placement.
-    pub(super) fn placement(&self, ppp: f32) -> ([f32; 2], f32) {
-        let camera = self.camera(ppp);
-        let origin = camera.origin();
-        ([origin.x, origin.y], camera.scale())
-    }
-
-    pub(super) fn uniforms(&self, screen: [u32; 2], ppp: f32, out_linear: bool, style: &CanvasStyle) -> [f32; VIEW_FLOATS] {
-        let p = &self.params;
-        let (origin, scale) = self.placement(ppp);
-        let [sin, cos] = self.camera(ppp).sin_cos();
-        let (mode, lod) = filter_mode(scale);
-        let grid = if p.pixel_grid && p.zoom >= 8.0 { 0.16 } else { 0.0 };
-        let square = if style.checker_square > 0.0 { (style.checker_square * ppp).round().max(1.0) } else { 0.0 };
-        let (l, d, g) = (style.checker_light, style.checker_dark, style.gamut_color);
-        // 32-bit preview: linear-light gain 2^exposure (0 = off) and 1 / gamma.
-        let (gain, inv_gamma) = match p.hdr {
-            Some([e, gm]) if e.is_finite() && gm.is_finite() && gm > 0.0 => (2f32.powf(e.clamp(-20.0, 20.0)), 1.0 / gm.max(0.01)),
-            _ => (0.0, 1.0),
-        };
-        [
-            screen[0] as f32,
-            screen[1] as f32,
-            scale,
-            ppp,
-            origin[0],
-            origin[1],
-            p.doc_size[0] as f32,
-            p.doc_size[1] as f32,
-            mode,
-            lod,
-            grid,
-            square,
-            (self.rect.min.x * ppp).round(),
-            (self.rect.min.y * ppp).round(),
-            p.display as f32,
-            if out_linear { 1.0 } else { 0.0 },
-            l[0],
-            l[1],
-            l[2],
-            style.gamut_opacity,
-            d[0],
-            d[1],
-            d[2],
-            gain,
-            g[0],
-            g[1],
-            g[2],
-            inv_gamma,
-            if p.flip { -1.0 } else { 1.0 },
-            1.0,
-            sin,
-            cos,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-        ]
+    pub(super) fn view(&self) -> View {
+        View { rect: self.rect, params: self.params }
     }
 }
 
@@ -373,88 +302,17 @@ impl CallbackTrait for CanvasCallback {
         resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         let Some(res) = resources.get_mut::<Resources>() else { return Vec::new() };
-        if !res.health.can_present() {
+        if !res.core.health.can_present() {
             return Vec::new();
         }
         let scaled = self.prepare_scaled(device, queue, screen, res);
-        let mut data = self.uniforms(screen.size_in_pixels, screen.pixels_per_point, res.out_linear, &res.style);
-        data[29] = scaled as f32;
-        let high = res.docs.get(&self.params.doc).is_some_and(|d| d.format == FORMAT_HIGH);
-        data[32] = if high || self.params.display > 0 || self.params.hdr.is_some() { res.depth_levels } else { 0.0 };
-        let (mode, lod) = filter_mode(data[2] / data[29]);
-        // Buckets oversample by at most a quarter octave. Sample level zero with its
-        // shared gutter instead of mixing independently generated per-tile mip edges.
-        data[8] = if res.pixel_previews.contains(&self.params.doc) {
-            3.0
-        } else if scaled > 1.0 && mode == 0.0 {
-            1.0
-        } else {
-            mode
-        };
-        data[9] = if scaled > 1.0 { 0.0 } else { lod };
-        let (bgl, sampler) = (&res.view_bgl, &res.sampler);
-        let v = res.views.entry(self.params.view_key).or_insert_with(|| {
-            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("pc_canvas_view"),
-                size: VIEW_UNIFORM_SIZE,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("pc_canvas_view"),
-                layout: bgl,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
-                ],
-            });
-            ViewGpu { buffer, bind_group, frame_data: [f32::NAN; VIEW_FLOATS] }
-        });
-        if v.frame_data != data {
-            queue.write_buffer(&v.buffer, 0, &f32_bytes(&data));
-            v.frame_data = data;
-        }
+        res.core.prepare_view(device, queue, screen, &self.view(), scaled);
         Vec::new()
     }
 
     fn paint(&self, info: egui::PaintCallbackInfo, pass: &mut wgpu::RenderPass<'static>, resources: &CallbackResources) {
         let Some(res) = resources.get::<Resources>() else { return };
-        if !res.health.can_present() {
-            return;
-        }
-        let Some(view) = res.views.get(&self.params.view_key) else { return };
-        let [sw, sh] = info.screen_size_px;
-        let clip = info.clip_rect_in_pixels();
-        if clip.width_px <= 0 || clip.height_px <= 0 || sw == 0 || sh == 0 {
-            return;
-        }
-        // Work in whole-screen pixel coordinates; the scissor does the clipping.
-        pass.set_viewport(0.0, 0.0, sw as f32, sh as f32, 0.0, 1.0);
-        pass.set_scissor_rect(clip.left_px.max(0) as u32, clip.top_px.max(0) as u32, clip.width_px as u32, clip.height_px as u32);
-        pass.set_bind_group(0, &view.bind_group, &[]);
-        if self.params.shadow {
-            pass.set_pipeline(&res.shadow_pipeline);
-            pass.draw(0..6, 0..1);
-        }
-        let scaled = res.scaled_frames.get(&self.params.view_key).filter(|f| f.source == self.params.doc && view.frame_data[29] > 1.0);
-        let Some(doc) = scaled.map(|f| &f.textures).or_else(|| res.docs.get(&self.params.doc)) else { return };
-        if scaled.is_none() && doc.size != self.params.doc_size {
-            return;
-        }
-        let camera = self.camera(info.pixels_per_point);
-        let (cx0, cy0) = (clip.left_px as f32, clip.top_px as f32);
-        let (cx1, cy1) = (cx0 + clip.width_px as f32, cy0 + clip.height_px as f32);
-        pass.set_pipeline(&res.tile_pipeline);
-        pass.set_bind_group(2, res.luts.get(&(self.params.doc, self.params.output)).unwrap_or(&res.identity_lut), &[]);
-        for t in &doc.tiles {
-            let raster_scale = view.frame_data[29];
-            let [tx, ty, tw, th] = t.rect.map(|v| v as f32 / raster_scale);
-            let bounds = camera.screen_bounds(egui::Rect::from_min_size(egui::pos2(tx, ty), egui::vec2(tw, th)));
-            if bounds.right() < cx0 || bounds.bottom() < cy0 || bounds.left() > cx1 || bounds.top() > cy1 {
-                continue;
-            }
-            pass.set_bind_group(1, &t.bind_group, &[]);
-            pass.draw(0..6, 0..1);
-        }
+        let scaled = res.scaled_frames.get(&self.params.view_key).filter(|f| f.source == self.params.doc).map(|f| &f.textures);
+        res.core.paint_view(&info, pass, &self.view(), scaled);
     }
 }

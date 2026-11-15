@@ -23,13 +23,23 @@
 //!
 //! Supported documents composite straight into these tiles on the GPU. Unsupported features
 //! and recoverable errors use the CPU reference compositor for the affected refresh.
+//!
+//! The plain textures, tiling, mips and view shader are [`li_canvas`]; this module adds the layer
+//! compositor that renders into them, the scaled vector views and the Move tool's planes.
 
 use std::collections::HashMap;
-use std::num::NonZeroU64;
 
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, RenderState, ScreenDescriptor};
 use eframe::wgpu;
 
+pub use li_canvas::{
+    CanvasStyle, DEFAULT_TILE, MIN_GPU_BUDGET, ViewParams, canvas_budget, canvas_texture_bytes, device_limits, physical_memory, premultiply_rgba8,
+    premultiply_rgba16f, use_adapter_limits, use_adapter_limits_with, vram_share, wgpu_setup,
+};
+use li_canvas::{
+    Core, DocTextures, FORMAT, FORMAT_HIGH, PREMULTIPLIED_OVER, View, f32_bytes, init_buffer, lut_bind_group, pipeline, texel_bytes, texels, texels_into,
+    uniform_entry,
+};
 use li_gpu::health::{DeviceHealth, Fault};
 
 #[path = "vector_packages/view.rs"]
@@ -40,61 +50,18 @@ mod info;
 mod move_callback;
 mod resources;
 mod shaders;
-mod texels;
 
 use self::canvas_callback::*;
 pub use self::info::*;
 use self::move_callback::*;
-pub use self::resources::*;
+use self::resources::*;
 use self::shaders::*;
-pub use self::texels::*;
 
-/// Default tile side; documents up to this size (and the device limit) use a single texture.
-pub const DEFAULT_TILE: u32 = 8192;
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-/// Canvas texture format of high-bit documents (see [`GpuCanvas::format_for`]).
-const FORMAT_HIGH: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Largest high-bit document (in pixels) given an `Rgba16Float` canvas texture: 100 MP is
 /// 800 MB at level 0, about 1.07 GB with mips (twice the `Rgba8Unorm` cost). Bigger 16/32-bit
 /// documents (a 14000² one would need 2.1 GB) use `Rgba8Unorm`, so they stay on the GPU like
 /// 8-bit ones. `PHOTOCRAFT_CANVAS_F16=0` turns the float canvas off, `=1` ignores this budget.
 pub const F16_BUDGET_PX: u64 = 100_000_000;
-const VIEW_UNIFORM_SIZE: u64 = 144;
-const VIEW_FLOATS: usize = 36;
-const TILE_UNIFORM_SIZE: u64 = 32;
-
-/// Parameters for drawing one document view. Positions are in egui points.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ViewParams {
-    /// Document key used with [`GpuCanvas::upload_full`].
-    pub doc: u64,
-    /// Document size in pixels.
-    pub doc_size: [u32; 2],
-    /// Screen points per document pixel.
-    pub zoom: f32,
-    /// Document point shown at the centre of the canvas rect.
-    pub center: [f32; 2],
-    /// Draw the drop shadow on the pasteboard.
-    pub shadow: bool,
-    /// Draw the pixel grid at high zoom.
-    pub pixel_grid: bool,
-    /// Distinguishes views painted in the same frame (main canvas, extra windows).
-    pub view_key: u64,
-    /// Display transform: 0 none, 1 the document's display LUT (document → monitor profile,
-    /// Proof Colors), 2 LUT plus the gamut warning (see [`GpuCanvas::set_display_lut`]).
-    pub display: u8,
-    /// The display the view is on (its LUT is per document and display, #569; 0 = unknown).
-    pub output: u32,
-    /// View › 32-bit Preview Options (exposure in stops, gamma), applied to the texture values
-    /// before the display LUT; `None` when off. The display LUT must then leave it out
-    /// (`ColorState::gpu_canvas_lut`).
-    pub hdr: Option<[f32; 2]>,
-    /// View › Flip Horizontal: the document is drawn mirrored left-right about the view centre
-    /// (document x grows to the left).
-    pub flip: bool,
-    /// Clockwise view rotation in radians; production callers remain upright until activation.
-    pub rotation: f32,
-}
 
 /// A cached section of the layer stack, positioned in document coordinates by the Move shader.
 #[derive(Clone, Debug)]
@@ -162,8 +129,7 @@ impl GpuCanvas {
         // Device loss and uncaptured errors mark this flag instead of panicking (#243).
         let shared = li_gpu::install_window(&rs.instance, &rs.adapter, &rs.device, &rs.queue);
         let health = shared.health.clone();
-        let mut res = Resources::new(&rs.device, &rs.queue, rs.target_format, high != HighPolicy::Off);
-        res.health = health.clone();
+        let res = Resources::new(&rs.device, &rs.queue, rs.target_format, high != HighPolicy::Off, health.clone());
         rs.renderer.write().callback_resources.insert(res);
         log::info!("gpu canvas: target {:?}, max texture {max}, tile {tile}, 16F canvas {high:?}", rs.target_format);
         let vram = li_gpu::memory::video_memory(&rs.adapter.get_info());
@@ -193,16 +159,16 @@ impl GpuCanvas {
     /// Drop document `key`'s display textures (a set left from before the canvas grew is stale).
     pub(crate) fn discard_display(&self, key: u64) {
         if let Some(res) = self.rs.renderer.write().callback_resources.get_mut::<Resources>() {
-            res.docs.remove(&key);
+            res.core.docs.remove(&key);
         }
     }
 
     pub fn set_pixel_preview(&self, key: u64, enabled: bool) {
         if let Some(res) = self.rs.renderer.write().callback_resources.get_mut::<Resources>() {
             if enabled {
-                res.pixel_previews.insert(key);
+                res.core.pixel_previews.insert(key);
             } else {
-                res.pixel_previews.remove(&key);
+                res.core.pixel_previews.remove(&key);
             }
         }
     }
@@ -236,7 +202,7 @@ impl GpuCanvas {
             res.retry_cpu = true;
             res.compositor = None;
             res.encode_pool.clear();
-            res.docs.clear();
+            res.core.docs.clear();
             clear_move_resources(res);
             res.scaled_sources.clear();
             res.scaled_frames.clear();
@@ -248,7 +214,7 @@ impl GpuCanvas {
     /// Cached Move viewport targets and view uniforms (for resource diagnostics).
     pub fn move_resources(&self) -> (usize, usize) {
         let renderer = self.rs.renderer.read();
-        renderer.callback_resources.get::<Resources>().map_or((0, 0), |res| (res.move_frames.len(), res.views.len()))
+        renderer.callback_resources.get::<Resources>().map_or((0, 0), |res| (res.move_frames.len(), res.core.views.len()))
     }
 
     pub(crate) fn clear_move_frames(&self) {
@@ -266,13 +232,13 @@ impl GpuCanvas {
             res.compositor = None;
             res.compositor_failed = Some(photocraft_gpu::Unsupported(self.fault().map_or_else(|| "GPU canvas released".into(), |f| f.to_string())));
             res.encode_pool.clear();
-            res.docs.clear();
+            res.core.docs.clear();
             res.scaled_sources.clear();
             res.scaled_frames.clear();
-            res.luts.clear();
+            res.core.luts.clear();
             res.move_frames.clear();
             res.display_lut_signatures.clear();
-            res.views.clear();
+            res.core.views.clear();
         }
     }
 
@@ -301,15 +267,7 @@ impl GpuCanvas {
 
     /// Format and GPU bytes (all tiles, all mip levels) of document `key`'s canvas texture.
     pub fn texture_info(&self, key: u64) -> Option<(wgpu::TextureFormat, u64)> {
-        let r = self.rs.renderer.read();
-        let d = r.callback_resources.get::<Resources>()?.docs.get(&key)?;
-        let bpp = texel_bytes(d.format);
-        let bytes = d
-            .tiles
-            .iter()
-            .map(|t| (0..t.levels.len() as u32).map(|l| ((t.rect[2] >> l).max(1) as u64) * ((t.rect[3] >> l).max(1) as u64) * bpp).sum::<u64>())
-            .sum();
-        Some((d.format, bytes))
+        self.rs.renderer.read().callback_resources.get::<Resources>()?.core.texture_info(key)
     }
 
     /// Shared DeviceHealth admission: fresh idle VRAM may shorten a recoverable error's backoff.
@@ -389,14 +347,14 @@ impl GpuCanvas {
     pub fn set_style(&self, style: CanvasStyle) {
         let mut r = self.rs.renderer.write();
         if let Some(res) = r.callback_resources.get_mut::<Resources>() {
-            res.style = style;
+            res.core.style = style;
         }
     }
 
     /// Whether document `doc` has been uploaded with this size.
     pub fn has(&self, doc: u64, size: [u32; 2]) -> bool {
         let r = self.rs.renderer.read();
-        r.callback_resources.get::<Resources>().and_then(|res| res.docs.get(&doc)).is_some_and(|d| d.size == size)
+        r.callback_resources.get::<Resources>().is_some_and(|res| res.core.has(doc, size))
     }
 
     /// Whether [`GpuCanvas::composite`] would draw `doc` with the wgpu compositor (rather than
@@ -425,58 +383,25 @@ impl GpuCanvas {
 
     /// Replace the whole document image with a `format` texture of premultiplied `texels`.
     fn upload_full_as(&self, doc: u64, size: [u32; 2], format: wgpu::TextureFormat, texels: &[u8]) {
-        if size[0] == 0
-            || size[1] == 0
-            || texels.len() as u64 != u64::from(size[0]).saturating_mul(u64::from(size[1])).saturating_mul(texel_bytes(format))
-            || !self.health.can_present()
-        {
-            return;
-        }
-        if !self.fits_canvas(size, format) {
-            self.discard_display(doc);
-            return;
-        }
-        let (device, queue) = (&self.rs.device, &self.rs.queue);
+        let fits = self.fits_canvas(size, format);
         let mut renderer = self.rs.renderer.write();
-        let Some(res) = renderer.callback_resources.get_mut::<Resources>() else { return };
-        if res.docs.get(&doc).is_none_or(|d| d.size != size || d.format != format) {
-            let tex = DocTextures::new(device, res, size, self.tile, format);
-            res.docs.insert(doc, tex);
+        if let Some(res) = renderer.callback_resources.get_mut::<Resources>() {
+            res.core.upload_full(&self.rs.device, &self.rs.queue, doc, size, self.tile, format, texels, fits);
         }
-        let Some(d) = res.docs.get(&doc) else { return };
-        d.write(queue, [0, 0], size, size[0], texels);
-        d.regenerate_mips(device, queue, res, [0, 0, size[0], size[1]]);
     }
 
     /// Replace a rectangle `origin..origin+size` of an uploaded document with premultiplied texels
     /// in its texture format (`size[0] * size[1]` texels: RGBA8 or RGBA16F). Returns false if the
     /// document isn't uploaded, the rectangle doesn't fit or the buffer has the wrong size.
     pub fn upload_rect(&self, doc: u64, origin: [u32; 2], size: [u32; 2], texels: &[u8]) -> bool {
-        if !self.health.can_present() {
-            return false;
-        }
-        let (device, queue) = (&self.rs.device, &self.rs.queue);
-        let mut renderer = self.rs.renderer.write();
-        let Some(res) = renderer.callback_resources.get_mut::<Resources>() else { return false };
-        let Some(d) = res.docs.get(&doc) else { return false };
-        if texels.len() as u64 != size[0] as u64 * size[1] as u64 * texel_bytes(d.format)
-            || origin[0].saturating_add(size[0]) > d.size[0]
-            || origin[1].saturating_add(size[1]) > d.size[1]
-        {
-            return false;
-        }
-        if size[0] == 0 || size[1] == 0 {
-            return true;
-        }
-        d.write(queue, origin, size, size[0], texels);
-        d.regenerate_mips(device, queue, res, [origin[0], origin[1], origin[0] + size[0], origin[1] + size[1]]);
-        true
+        let renderer = self.rs.renderer.read();
+        renderer.callback_resources.get::<Resources>().is_some_and(|res| res.core.upload_rect(&self.rs.device, &self.rs.queue, doc, origin, size, texels))
     }
 
     /// The texture format of uploaded document `doc`.
     fn format_of(&self, doc: u64) -> Option<wgpu::TextureFormat> {
         let r = self.rs.renderer.read();
-        r.callback_resources.get::<Resources>().and_then(|res| res.docs.get(&doc)).map(|d| d.format)
+        r.callback_resources.get::<Resources>().and_then(|res| res.core.docs.get(&doc)).map(|d| d.format)
     }
 
     /// Upload a CPU composite covering the whole document (a preview of a document of `depth`:
@@ -554,7 +479,7 @@ impl GpuCanvas {
         comp.set_focus(res.compositor_focus);
         let key = doc.id.0;
         let format = self.format_for(doc.depth, size);
-        let fresh = res.docs.get(&key).is_none_or(|d| d.size != size || d.format != format);
+        let fresh = res.core.docs.get(&key).is_none_or(|d| d.size != size || d.format != format);
         let region = if fresh { doc.bounds() } else { region.intersect(&doc.bounds()) };
         // Checked before allocating a new canvas texture only: `render` plans (and refuses) itself.
         if fresh && let Err(e) = comp.supports(doc) {
@@ -562,17 +487,17 @@ impl GpuCanvas {
             return Err(e);
         }
         if fresh {
-            let tex = DocTextures::new(device, res, size, self.tile, format);
-            res.docs.insert(key, tex);
+            let tex = DocTextures::new(device, &res.core, size, self.tile, format);
+            res.core.docs.insert(key, tex);
         }
-        let (Some(pipe), Some(d)) = (res.encode_pipeline(format), res.docs.get(&key)) else {
+        let (Some(pipe), Some(d)) = (res.encode_pipeline(format), res.core.docs.get(&key)) else {
             res.compositor = Some(comp);
             return Err(photocraft_gpu::Unsupported(format!("no {format:?} canvas texture or pipeline")));
         };
         let pipe = pipe.clone();
         let d = d.clone();
         let bgl = res.encode_bgl.clone();
-        let mip_pipe = res.mip_pipeline(format).cloned();
+        let mip_pipe = res.core.mip_pipeline(format).cloned();
         let mut encode_pool = std::mem::take(&mut res.encode_pool);
         drop(renderer);
         let mut encode_index = 0usize;
@@ -650,7 +575,7 @@ impl GpuCanvas {
         res.encode_pool = encode_pool;
         let Ok(result) = result else {
             self.health.mark(Fault::Lost("the GPU compositor stopped (internal error)".into()));
-            res.docs.remove(&key);
+            res.core.docs.remove(&key);
             return Err(photocraft_gpu::Unsupported("GPU device lost".into()));
         };
         // Lost during the refresh: its output can't be trusted.
@@ -682,7 +607,7 @@ impl GpuCanvas {
             r => r,
         };
         if result.is_err() && (fresh || errored) {
-            res.docs.remove(&key);
+            res.core.docs.remove(&key);
         }
         res.compositor = Some(comp);
         result
@@ -805,9 +730,9 @@ impl GpuCanvas {
         {
             let mut renderer = self.rs.renderer.write();
             let Some(res) = renderer.callback_resources.get_mut::<Resources>() else { return };
-            if res.docs.get(&key).is_none_or(|d| d.size != size || d.format != format) {
-                let tex = DocTextures::new(device, res, size, self.tile, format);
-                res.docs.insert(key, tex);
+            if res.core.docs.get(&key).is_none_or(|d| d.size != size || d.format != format) {
+                let tex = DocTextures::new(device, &res.core, size, self.tile, format);
+                res.core.docs.insert(key, tex);
             }
         }
         let mut rgba = Vec::new();
@@ -817,7 +742,7 @@ impl GpuCanvas {
             }
             texels_into(format, &texture_buffer(display, &band).px, &mut rgba);
             let renderer = self.rs.renderer.read();
-            let d = renderer.callback_resources.get::<Resources>().and_then(|r| r.docs.get(&key)).ok_or(())?;
+            let d = renderer.callback_resources.get::<Resources>().and_then(|r| r.core.docs.get(&key)).ok_or(())?;
             d.write(queue, [0, band.rect.y0 as u32], [size[0], band.rect.height()], size[0], &rgba);
             drop(renderer);
             // Flush the staged band so its staging memory is reclaimed while the next renders.
@@ -830,9 +755,9 @@ impl GpuCanvas {
         }
         let mut renderer = self.rs.renderer.write();
         if let Some(res) = renderer.callback_resources.get_mut::<Resources>()
-            && let Some(d) = res.docs.get(&key)
+            && let Some(d) = res.core.docs.get(&key)
         {
-            d.regenerate_mips(device, queue, res, [0, 0, size[0], size[1]]);
+            d.regenerate_mips(device, queue, &res.core, [0, 0, size[0], size[1]]);
         }
     }
 
@@ -840,8 +765,8 @@ impl GpuCanvas {
     pub fn retain(&self, live: &[u64]) {
         let mut renderer = self.rs.renderer.write();
         let Some(res) = renderer.callback_resources.get_mut::<Resources>() else { return };
-        if res.docs.keys().any(|k| !live.contains(k)) {
-            res.docs.retain(|k, _| live.contains(k));
+        if res.core.docs.keys().any(|k| !live.contains(k)) {
+            res.core.docs.retain(|k, _| live.contains(k));
             res.encode_pool.clear();
         }
         // Everything the compositor holds for documents that aren't open, also when their
@@ -855,16 +780,16 @@ impl GpuCanvas {
         let scaled_count = res.scaled_frames.len();
         res.scaled_sources.retain(|k, _| live.contains(k));
         res.scaled_frames.retain(|_, f| live.contains(&f.source));
-        res.luts.retain(|k, _| live.contains(&k.0));
+        res.core.luts.retain(|k, _| live.contains(&k.0));
         res.display_lut_signatures.retain(|k, _| live.contains(&k.0));
         // Per-drag plane uniforms and the viewport target must leave with their source planes.
         let gone: Vec<_> = res.move_frames.iter().filter(|(_, f)| f.sources.iter().any(|k| !live.contains(k))).map(|(k, _)| *k).collect();
         for key in gone {
             if let Some(frame) = res.move_frames.remove(&key) {
                 for view in frame.view_keys {
-                    res.views.remove(&view);
+                    res.core.views.remove(&view);
                 }
-                res.views.remove(&key);
+                res.core.views.remove(&key);
             }
         }
         if res.scaled_frames.len() != scaled_count {
@@ -882,7 +807,7 @@ impl GpuCanvas {
         for frame in res.move_frames.values() {
             live.extend(frame.view_keys.iter().copied());
         }
-        res.views.retain(|key, _| live.contains(key));
+        res.core.views.retain(|key, _| live.contains(key));
         let scaled_count = res.scaled_frames.len();
         res.scaled_frames.retain(|key, _| live.contains(key));
         if res.scaled_frames.len() != scaled_count {
@@ -899,7 +824,7 @@ impl GpuCanvas {
     #[cfg(test)]
     pub(crate) fn has_display_lut(&self, doc: u64, output: u32) -> bool {
         let renderer = self.rs.renderer.read();
-        renderer.callback_resources.get::<Resources>().is_some_and(|r| r.luts.contains_key(&(doc, output)))
+        renderer.callback_resources.get::<Resources>().is_some_and(|r| r.core.luts.contains_key(&(doc, output)))
     }
 
     pub(crate) fn cache_display_lut_signature(&self, doc: u64, output: u32, signature: u64, mode: u8) {
@@ -931,15 +856,15 @@ impl GpuCanvas {
         res.display_lut_signatures.remove(&(doc, output));
         match rgba {
             None => {
-                res.luts.remove(&(doc, output));
+                res.core.luts.remove(&(doc, output));
             }
             Some(bytes) => {
                 if size < 2 || bytes.len() as u64 != (size as u64).pow(3) * texel_bytes(format) {
                     log::warn!("set_display_lut: {} bytes for a {size}³ LUT; ignored", bytes.len());
                     return;
                 }
-                let bg = lut_bind_group(device, queue, &res.lut_bgl, size, bytes, format);
-                res.luts.insert((doc, output), bg);
+                let bg = lut_bind_group(device, queue, &res.core.lut_bgl, size, bytes, format);
+                res.core.luts.insert((doc, output), bg);
             }
         }
     }
@@ -949,49 +874,7 @@ impl GpuCanvas {
     /// and debugging.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn read_texels(&self, key: u64) -> Option<(wgpu::TextureFormat, [u32; 2], Vec<[f32; 4]>)> {
-        if !self.health.can_present() {
-            return None;
-        }
-        let (device, queue) = (&self.rs.device, &self.rs.queue);
-        let renderer = self.rs.renderer.read();
-        let d = renderer.callback_resources.get::<Resources>()?.docs.get(&key)?;
-        let bpp = texel_bytes(d.format);
-        let (w, h) = (d.size[0] as usize, d.size[1] as usize);
-        let mut out = vec![[0.0f32; 4]; w.checked_mul(h)?];
-        for t in &d.tiles {
-            let [tx, ty, tw, th] = t.rect;
-            let row = (tw as u64 * bpp).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as u64);
-            let buf = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("pc_canvas_readback"),
-                size: row * th as u64,
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            });
-            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("pc_canvas_readback") });
-            enc.copy_texture_to_buffer(
-                t.texture.as_image_copy(),
-                wgpu::TexelCopyBufferInfo {
-                    buffer: &buf,
-                    layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row as u32), rows_per_image: Some(th) },
-                },
-                wgpu::Extent3d { width: tw, height: th, depth_or_array_layers: 1 },
-            );
-            queue.submit([enc.finish()]);
-            let slice = buf.slice(..);
-            slice.map_async(wgpu::MapMode::Read, |_| {});
-            if !self.health.wait_present(device, None) {
-                return None;
-            }
-            let data = slice.get_mapped_range().ok()?;
-            for y in 0..th as usize {
-                let src = data.get(y * row as usize..)?;
-                for x in 0..tw as usize {
-                    let o = out.get_mut((ty as usize + y) * w + tx as usize + x)?;
-                    *o = texel_to_f32(d.format, src.get(x * bpp as usize..(x + 1) * bpp as usize)?);
-                }
-            }
-        }
-        Some((d.format, d.size, out))
+        self.rs.renderer.read().callback_resources.get::<Resources>()?.core.read_texels(&self.rs.device, &self.rs.queue, key)
     }
 
     /// Add the paint callback drawing `params` into `rect` (clipped by the painter's clip rect).
@@ -1029,38 +912,6 @@ pub struct Refresh {
     pub uploads: u64,
     /// Why the wgpu compositor wasn't used.
     pub fallback: Option<String>,
-}
-
-/// How the app creates its wgpu device: egui's defaults, except that the texture and buffer size
-/// limits are the adapter's own rather than egui's 8192 px cap, so large documents stay on the
-/// GPU compositor.
-pub fn wgpu_setup() -> egui_wgpu::WgpuSetup {
-    let mut setup = egui_wgpu::WgpuSetup::without_display_handle();
-    use_adapter_limits(&mut setup);
-    setup
-}
-
-/// Make `setup` request the adapter's own texture and buffer size limits instead of egui's
-/// default 8192 px cap (which sent every document wider or taller than 8192 px to the CPU
-/// compositor). Everything else (features, the WebGL2 base limits on GL) stays egui's default.
-pub fn use_adapter_limits(setup: &mut egui_wgpu::WgpuSetup) {
-    use_adapter_limits_with(setup, |_| {});
-}
-
-/// [`use_adapter_limits`], calling `on_adapter` with the chosen adapter just before the device
-/// is requested (the desktop app records it in its crash-safe startup marker).
-pub fn use_adapter_limits_with(setup: &mut egui_wgpu::WgpuSetup, on_adapter: impl Fn(&wgpu::Adapter) + Send + Sync + 'static) {
-    if let egui_wgpu::WgpuSetup::CreateNew(create) = setup {
-        create.device_descriptor = std::sync::Arc::new(move |adapter| {
-            on_adapter(adapter);
-            wgpu::DeviceDescriptor { label: Some("photocraft wgpu device"), required_limits: device_limits(adapter), ..Default::default() }
-        });
-    }
-}
-
-/// egui's base limits (WebGL2's on GL) with the adapter's maximum texture and buffer sizes.
-pub fn device_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
-    li_gpu::device_limits(adapter)
 }
 
 /// Milliseconds since first call (monotonic). Always 0 on wasm, where `std::time` is unavailable.

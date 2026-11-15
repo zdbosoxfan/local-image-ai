@@ -1,4 +1,5 @@
 use super::*;
+use li_canvas::{CANVAS_WGSL, f32_to_f16};
 
 #[test]
 fn gpu_budget_follows_memory_usage_and_ram() {
@@ -14,70 +15,16 @@ fn gpu_budget_follows_memory_usage_and_ram() {
     assert!(physical_memory().is_none_or(|b| b >= 256 << 20));
 }
 
-#[test]
-fn small_mip_levels_are_redrawn_whole() {
-    use resources::mip_damage;
-    // A 3 × 3 dab at (800, 500) of a 1791 × 1083 tile, at mip 1 (895 × 541): halved and padded.
-    assert_eq!(mip_damage([800, 500, 803, 503], 895, 541), [399, 249, 403, 253]);
-    // At most 128 px on either side: the whole level, wherever the damage is.
-    assert_eq!(mip_damage([100, 60, 102, 63], 111, 67), [0, 0, 111, 67]);
-    assert_eq!(mip_damage([0, 0, 1, 1], 128, 2), [0, 0, 128, 2]);
-    assert_eq!(mip_damage([0, 0, 1, 1], 129, 2), [0, 0, 2, 2]);
-}
-
-#[test]
-fn filter_modes() {
-    let _gpu_gate = crate::gpu_test_support::lock();
-    assert_eq!(filter_mode(0.25), (0.0, 2.0));
-    assert_eq!(filter_mode(1.0).0, 2.0);
-    assert_eq!(filter_mode(1.5).0, 1.0);
-    assert_eq!(filter_mode(3.3).0, 2.0);
-}
-
-#[test]
-fn mips_and_premultiply() {
-    let _gpu_gate = crate::gpu_test_support::lock();
-    assert_eq!(mip_count(1, 1), 1);
-    assert_eq!(mip_count(4096, 100), 13);
-    assert_eq!(mip_count(5, 3), 3);
-    assert_eq!(premultiply_rgba8(&[[1.0, 0.5, 0.0, 0.5]]), vec![128, 64, 0, 128]);
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn half_floats() {
-    let _gpu_gate = crate::gpu_test_support::lock();
-    // Every finite half survives the round trip; ties round to even; overflow saturates.
-    for h in 0..=u16::MAX {
-        if h & 0x7c00 != 0x7c00 && h != 0x8000 {
-            assert_eq!(f32_to_f16(half::f16::from_bits(h).to_f32()), h, "{h:#06x}");
-        }
-    }
-    assert_eq!(f32_to_f16(1.0), 0x3c00);
-    assert_eq!(f32_to_f16(1.0 + 2f32.powi(-11)), 0x3c00);
-    assert_eq!(f32_to_f16(1.0 + 3.0 * 2f32.powi(-11)), 0x3c02);
-    assert_eq!(f32_to_f16(2f32.powi(-24)), 1);
-    assert_eq!(f32_to_f16(2f32.powi(-26)), 0);
-    assert_eq!(f32_to_f16(65504.0), 0x7bff);
-    assert_eq!(f32_to_f16(1e9), 0x7bff);
-    assert_eq!(f32_to_f16(f32::INFINITY), 0x7bff);
-    assert_eq!(f32_to_f16(f32::NAN), 0);
-    assert_eq!(f32_to_f16(-2.0), 0xc000);
-    assert_eq!(premultiply_rgba16f(&[[2.0, -1.0, f32::NAN, 0.5]]), [0x00, 0x3c, 0, 0, 0, 0, 0x00, 0x38]);
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn shaders_validate() {
     let _gpu_gate = crate::gpu_test_support::lock();
     use wgpu::naga;
-    for (name, src) in [("canvas", CANVAS_WGSL), ("mip", MIP_WGSL), ("encode", ENCODE_WGSL)] {
-        let src = if name == "mip" { src.to_string() } else { li_gpu::wgsl::source(src) };
-        let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&src)));
-        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
-            .validate(&module)
-            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
-    }
+    let src = li_gpu::wgsl::source(ENCODE_WGSL);
+    let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("encode: {}", e.emit_to_string(&src)));
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("encode: {e:?}"));
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -260,7 +207,7 @@ fn srgb_encode(c: vec3<f32>) -> vec3<f32> {{
             immediate_size: 0,
         });
         let previous_pipeline = pipeline(device, "original vector encode", &previous_layout, &previous_module, ("vs", "fs"), FORMAT_HIGH, None);
-        let doc = res.docs.get(&1).unwrap();
+        let doc = res.core.docs.get(&1).unwrap();
         assert_eq!(doc.tiles.len(), 1);
         let mut encoder = device.create_command_encoder(&Default::default());
         {
@@ -298,12 +245,12 @@ fn srgb_encode(c: vec3<f32>) -> vec3<f32> {{
         let res = renderer.callback_resources.get_mut::<Resources>().unwrap();
         let layout = rs.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
-            bind_group_layouts: &[Some(&res.view_bgl), Some(&res.tile_bgl), Some(&res.lut_bgl)],
+            bind_group_layouts: &[Some(&res.core.view_bgl), Some(&res.core.tile_bgl), Some(&res.core.lut_bgl)],
             immediate_size: 0,
         });
         let pipe = pipeline(&rs.device, "float diagnostic", &layout, &module, ("vs_tile", "fs_tile"), wgpu::TextureFormat::Rgba32Float, None);
-        let original = std::mem::replace(&mut res.tile_pipeline, pipe);
-        let original_levels = std::mem::replace(&mut res.depth_levels, levels);
+        let original = std::mem::replace(&mut res.core.tile_pipeline, pipe);
+        let original_levels = std::mem::replace(&mut res.core.depth_levels, levels);
         let texture = rs.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("final float diagnostic"),
             size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
@@ -347,8 +294,8 @@ fn srgb_encode(c: vec3<f32>) -> vec3<f32> {{
             );
         }
         let res = renderer.callback_resources.get_mut::<Resources>().unwrap();
-        res.tile_pipeline = original;
-        res.depth_levels = original_levels;
+        res.core.tile_pipeline = original;
+        res.core.depth_levels = original_levels;
         drop(renderer);
         let read = rs.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -519,10 +466,10 @@ fn srgb_encode(c: vec3<f32>) -> vec3<f32> {{
             let res = renderer.callback_resources.get_mut::<Resources>().unwrap();
             let layout = rs.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("previous final-pass bindings"),
-                bind_group_layouts: &[Some(&res.view_bgl), Some(&res.tile_bgl), Some(&res.lut_bgl)],
+                bind_group_layouts: &[Some(&res.core.view_bgl), Some(&res.core.tile_bgl), Some(&res.core.lut_bgl)],
                 immediate_size: 0,
             });
-            let current = res.tile_pipeline.clone();
+            let current = res.core.tile_pipeline.clone();
             let previous = pipeline(
                 &rs.device,
                 "previous Bayer",
@@ -557,7 +504,8 @@ fn srgb_encode(c: vec3<f32>) -> vec3<f32> {{
                     encoded[255][0],
                     final_float[255][0]
                 );
-                rs.renderer.write().callback_resources.get_mut::<Resources>().unwrap().tile_pipeline = if before { previous.clone() } else { current.clone() };
+                rs.renderer.write().callback_resources.get_mut::<Resources>().unwrap().core.tile_pipeline =
+                    if before { previous.clone() } else { current.clone() };
                 let mut render_ms = Vec::new();
                 let mut readback_ms = Vec::new();
                 let mut baseline_error_sum = 0_u64;

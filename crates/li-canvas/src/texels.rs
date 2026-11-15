@@ -1,5 +1,5 @@
 //! CPU composite pixels to canvas texels: premultiplied RGBA8 and RGBA16F (and back, for readback).
-use super::*;
+use crate::{FORMAT, FORMAT_HIGH, wgpu};
 
 /// Straight-alpha f32 RGBA (sRGB-encoded) → premultiplied RGBA8, split across threads on native.
 pub fn premultiply_rgba8(px: &[[f32; 4]]) -> Vec<u8> {
@@ -18,19 +18,19 @@ pub fn premultiply_rgba16f(px: &[[f32; 4]]) -> Vec<u8> {
 }
 
 /// Bytes per texel of a canvas texture format.
-pub(super) fn texel_bytes(format: wgpu::TextureFormat) -> u64 {
+pub fn texel_bytes(format: wgpu::TextureFormat) -> u64 {
     if format == FORMAT_HIGH { 8 } else { 4 }
 }
 
 /// Straight-alpha f32 RGBA → premultiplied texels of `format`.
-pub(super) fn texels(format: wgpu::TextureFormat, px: &[[f32; 4]]) -> Vec<u8> {
+pub fn texels(format: wgpu::TextureFormat, px: &[[f32; 4]]) -> Vec<u8> {
     let mut out = Vec::new();
     texels_into(format, px, &mut out);
     out
 }
 
 /// [`texels`] into `out` (resized; reusing it across bands saves page-faulting a fresh buffer).
-pub(super) fn texels_into(format: wgpu::TextureFormat, px: &[[f32; 4]], out: &mut Vec<u8>) {
+pub fn texels_into(format: wgpu::TextureFormat, px: &[[f32; 4]], out: &mut Vec<u8>) {
     fn rgba8(src: &[[f32; 4]], dst: &mut [u8]) {
         for (o, p) in dst.as_chunks_mut::<4>().0.iter_mut().zip(src) {
             let a = p[3].clamp(0.0, 1.0);
@@ -65,7 +65,7 @@ pub(super) fn texels_into(format: wgpu::TextureFormat, px: &[[f32; 4]], out: &mu
 /// IEEE 754 binary32 → binary16, round to nearest even; overflow saturates to the largest
 /// finite half (65504) so HDR values never become infinite, NaN becomes 0. Branch-light: the
 /// rounding is done with integer adds on the f32 bits (and an f32 add for subnormals).
-pub(super) fn f32_to_f16(v: f32) -> u16 {
+pub fn f32_to_f16(v: f32) -> u16 {
     // 2^-14: the smallest normal half; below it the result is subnormal (or zero).
     const MIN_NORMAL: u32 = 113 << 23;
     // 2^16: halves overflow from here (65520 and up round to infinity; saturate instead).
@@ -92,7 +92,7 @@ pub(super) fn f32_to_f16(v: f32) -> u16 {
 
 /// One stored texel of `format` as f32 RGBA.
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn texel_to_f32(format: wgpu::TextureFormat, b: &[u8]) -> [f32; 4] {
+pub fn texel_to_f32(format: wgpu::TextureFormat, b: &[u8]) -> [f32; 4] {
     let mut o = [0.0f32; 4];
     for (i, v) in o.iter_mut().enumerate() {
         *v = if format == FORMAT_HIGH {

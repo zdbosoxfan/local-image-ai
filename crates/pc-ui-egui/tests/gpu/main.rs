@@ -21,6 +21,7 @@ mod gpu_device_loss;
 mod layout_perf;
 mod live_stroke_canvas;
 mod move_canvas;
+mod plain_canvas;
 mod shared_tools_perf;
 mod vector_integration;
 
