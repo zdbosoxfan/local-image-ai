@@ -73,6 +73,7 @@ enum Action {
     ZoomBy(f32),
     /// The model library on the active job.
     Models,
+    Shortcuts,
 }
 
 pub fn show(ui: &mut egui::Ui, app: &mut App) {
@@ -213,6 +214,7 @@ fn finish(app: &mut App, ctx: &egui::Context, action: Option<Action>) {
         None => {}
         Some(Action::Open) => app.shell.menu.ask_open(ctx),
         Some(Action::Models) => app.state.models.open(app.state.job),
+        Some(Action::Shortcuts) => crate::shortcuts::open_sheet(ctx),
         Some(Action::Save(mode)) => {
             if let Err(error) = app.save(mode) {
                 report(&mut app.state, tl!("Save"), error);

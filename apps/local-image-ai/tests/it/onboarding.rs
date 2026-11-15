@@ -259,3 +259,27 @@ fn the_first_run_shows_the_start_page_without_the_editor_chrome() {
         h.get_by_label("Generate an image - what it needs");
     });
 }
+
+#[test]
+fn the_shortcut_sheet_keeps_each_note_clear_of_the_source_column() {
+    let (store, _) = local_image_store(json!({}));
+    with_store_backend(store, || {
+        let mut h = app();
+        h.key_press(Key::Questionmark);
+        h.run_steps(2);
+        let bounds = |h: &Harness<'_, App>, label: &str| -> Vec<egui::accesskit::Rect> {
+            h.get_all_by_label(label).map(|n| egui_kittest::kittest::NodeT::accesskit_node(&n).bounding_box().unwrap()).collect()
+        };
+        for (note, source) in [
+            ("Toggles the original; press again for the result", "Lightroom"),
+            ("Runs the chosen engine on the selection", "Local Image"),
+            ("Changes nothing. Ctrl + D also works, as in PS", "Local Image"),
+            ("The original goes to the desktop trash first", "Differs from PS"),
+        ] {
+            let note_end = bounds(&h, note)[0].x1;
+            for source in bounds(&h, source) {
+                assert!(note_end <= source.x0, "{note:?} ends at {note_end}, past its source at {}", source.x0);
+            }
+        }
+    });
+}

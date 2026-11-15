@@ -2,11 +2,11 @@
 
 use std::time::Duration;
 
-use egui::{Id, Key, KeyboardShortcut, Modifiers, RichText, Sense, Stroke, StrokeKind, vec2};
+use egui::{Align, Id, Key, KeyboardShortcut, Label, Layout, Modifiers, RichText, Sense, Stroke, StrokeKind, vec2};
 use li_i18n::tl;
 use li_ui_kit::fonts;
 use li_ui_kit::theme::Tokens;
-use li_ui_kit::widgets::{self, SelectionStyle};
+use li_ui_kit::widgets;
 
 use crate::app::{App, Finished};
 use crate::io::SaveMode;
@@ -170,10 +170,8 @@ fn sheet(ctx: &egui::Context, save: SaveMode) {
             ui.label(RichText::new(tl!("Keyboard shortcuts")).font(fonts::semibold(15.0)).color(t.text));
             ui.label(RichText::new(tl!("The right column says where each key comes from")).color(t.text_faint));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                for (is_mac, label) in [(true, "Mac"), (false, "Linux")] {
-                    if widgets::selection(ui, label, mac == is_mac, SelectionStyle::Pill, None).clicked() {
-                        mac = is_mac;
-                    }
+                if let Some(i) = widgets::segmented_bar(ui, &[("Linux", ""), ("Mac", "")], usize::from(mac)) {
+                    mac = i == 1;
                 }
                 let field = egui::TextEdit::singleline(&mut filter).hint_text(tl!("Find a shortcut")).desired_width(220.0);
                 ui.add(field).on_hover_text(tl!("Find a shortcut"));
@@ -214,11 +212,19 @@ fn sheet(ctx: &egui::Context, save: SaveMode) {
     });
 }
 
+/// The sheet's columns: keys, the action with its note under it, and where the key comes from.
+const KEY_COLUMN: f32 = 136.0;
+const FROM_COLUMN: f32 = 96.0;
+const COLUMN_GAP: f32 = 8.0;
+/// A key cap's height, which the action line lines up with.
+const LINE: f32 = 22.0;
+
 fn sheet_row(ui: &mut egui::Ui, row: &Row, mac: bool, t: &Tokens) {
-    ui.horizontal(|ui| {
-        ui.set_min_height(36.0);
-        ui.horizontal(|ui| {
-            ui.set_width(176.0);
+    let text_width = (ui.available_width() - KEY_COLUMN - FROM_COLUMN - 2.0 * COLUMN_GAP).max(80.0);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = COLUMN_GAP;
+        ui.allocate_ui_with_layout(vec2(KEY_COLUMN, LINE), Layout::left_to_right(Align::Center), |ui| {
+            ui.set_width(KEY_COLUMN);
             ui.spacing_mut().item_spacing.x = 4.0;
             for (i, chord) in row.keys.iter().enumerate() {
                 if i > 0 {
@@ -235,14 +241,20 @@ fn sheet_row(ui: &mut egui::Ui, row: &Row, mac: bool, t: &Tokens) {
                 ui.label(RichText::new(tl!("hold")).color(t.text_faint));
             }
         });
-        ui.vertical(|ui| {
-            ui.label(RichText::new(row.action).color(t.text));
-            ui.label(RichText::new(row.note).font(fonts::medium(11.0)).color(t.text_faint));
+        ui.allocate_ui_with_layout(vec2(text_width, LINE), Layout::top_down(Align::Min), |ui| {
+            ui.set_width(text_width);
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.allocate_ui_with_layout(vec2(text_width, LINE), Layout::left_to_right(Align::Center), |ui| {
+                ui.add(Label::new(RichText::new(row.action).color(t.text)).wrap());
+            });
+            ui.add(Label::new(RichText::new(row.note).font(fonts::medium(11.0)).color(t.text_faint)).wrap());
         });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.allocate_ui_with_layout(vec2(FROM_COLUMN, LINE), Layout::right_to_left(Align::Center), |ui| {
+            ui.set_width(FROM_COLUMN);
             ui.label(RichText::new(row.from).font(fonts::medium(11.0)).color(t.text_faint));
         });
     });
+    ui.add_space(6.0);
 }
 
 fn key_cap(ui: &mut egui::Ui, key: &str, t: &Tokens) {

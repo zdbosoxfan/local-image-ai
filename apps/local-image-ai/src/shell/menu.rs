@@ -49,7 +49,7 @@ impl Menu {
     }
 }
 
-/// File, Edit and View. Commands that need the whole app come back as an [`Action`].
+/// File, Edit, View and Help. Commands that need the whole app come back as an [`Action`].
 pub(super) fn menus(ui: &mut egui::Ui, state: &AppState, compare: &mut Compare, action: &mut Option<Action>) {
     let doc = state.doc();
     let can_overwrite = doc.is_some_and(|d| d.path.is_some());
@@ -83,5 +83,8 @@ pub(super) fn menus(ui: &mut egui::Ui, state: &AppState, compare: &mut Compare, 
         }
         ui.separator();
         item(ui, tl!("Models..."), "", true, Action::Models);
+    });
+    ui.menu_button(tl!("Help"), |ui| {
+        item(ui, tl!("Keyboard Shortcuts"), "?", true, Action::Shortcuts);
     });
 }
