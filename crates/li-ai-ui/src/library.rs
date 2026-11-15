@@ -229,6 +229,10 @@ pub struct Library {
     expanded: Option<String>,
     entries: Vec<Entry>,
     scanned: Option<Instant>,
+    /// The settings read with the last scan.
+    settings: AiSettings,
+    /// The bytes deleting the expanded row frees, by model key, until the next scan.
+    freed: Option<(String, u64)>,
     deleting: Option<Slot<String>>,
     note: Option<String>,
 }
@@ -240,6 +244,7 @@ impl Library {
         self.tab = Tab::Installed;
         self.job = job;
         self.scanned = None;
+        self.note = None;
     }
 
     /// Opens the browser's LoRA list for `family`, the base model a panel has selected.
@@ -269,11 +274,13 @@ impl Library {
             self.scanned = None;
             crate::services().refresh();
         }
-        let settings = AiSettings::load();
         if self.scanned.is_none_or(|at| at.elapsed() > Duration::from_secs(2)) {
-            self.entries = if settings.is_remote() { Vec::new() } else { scan(&settings.model_dir(), &AiSettings::cached_model_dir()) };
+            self.settings = AiSettings::load();
+            self.entries = if self.settings.is_remote() { Vec::new() } else { scan(&self.settings.model_dir(), &AiSettings::cached_model_dir()) };
+            self.freed = None;
             self.scanned = Some(Instant::now());
         }
+        let settings = self.settings.clone();
         let t = Tokens::get(ctx);
         let screen = ctx.content_rect().size();
         let size = vec2((screen.x - 80.0).clamp(720.0, 1360.0), (screen.y - 120.0).clamp(420.0, 800.0));
@@ -365,9 +372,18 @@ impl Library {
                 });
             });
         });
+        let line =
+            if settings.is_remote() { tl!("The model folder is on the ComfyUI computer; manage its models there.").into() } else { self.folder_line(settings) };
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 6)).show(ui, |ui| {
+            ui.label(RichText::new(line).size(11.0).color(t.text_dim));
+        });
+    }
+
+    /// The footer: how many models, their size, the folder and its free space.
+    fn folder_line(&self, settings: &AiSettings) -> String {
         let total: u64 = self.entries.iter().map(|e| e.disk).sum();
         let dir = settings.model_dir();
-        let mut line = li_i18n::fmt(
+        let line = li_i18n::fmt(
             &li_i18n::trn(
                 li_i18n::current(),
                 self.entries.len() as u64,
@@ -376,15 +392,10 @@ impl Library {
             ),
             &[("n", &self.entries.len().to_string()), ("size", &li_ai::download::human_bytes(total)), ("folder", &dir.display().to_string())],
         );
-        if let Some(free) = li_ai::download::free_space(&dir) {
-            line = li_i18n::fmt(tl!("{line} - {free} free"), &[("line", &line), ("free", &li_ai::download::human_bytes(free))]);
+        match li_ai::download::free_space(&dir) {
+            Some(free) => li_i18n::fmt(tl!("{line} - {free} free"), &[("line", &line), ("free", &li_ai::download::human_bytes(free))]),
+            None => line,
         }
-        if settings.is_remote() {
-            line = tl!("The model folder is on the ComfyUI computer; manage its models there.").into();
-        }
-        egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 6)).show(ui, |ui| {
-            ui.label(RichText::new(line).size(11.0).color(t.text_dim));
-        });
     }
 
     fn filters(&mut self, ui: &mut egui::Ui, t: &Tokens) {
@@ -403,9 +414,10 @@ impl Library {
         widgets::checkbox(ui, &mut self.show_uncleared, "Not cleared models");
         widgets::checkbox(ui, &mut self.show_twice, "Show models listed under two jobs");
         ui.add_space(8.0);
-        for note in
-            [tl!("Job counts include a model under each job it serves."), tl!("LoRAs live with their base model. Open them from the Generate or Edit panel.")]
-        {
+        for note in [
+            tl!("Job counts include a model under each job it serves. All jobs counts each model once."),
+            tl!("LoRAs live with their base model. Open them from the Generate or Edit panel."),
+        ] {
             ui.add(egui::Label::new(RichText::new(note).size(11.0).color(t.text_dim)).wrap());
         }
     }
@@ -422,7 +434,11 @@ impl Library {
             .cloned()
             .collect();
         if shown.is_empty() {
-            let msg = if settings.is_remote() { "" } else { tl!("No models for this job yet. Find one in Browse.") };
+            let msg = match (settings.is_remote(), self.job) {
+                (true, _) => "",
+                (false, Some(_)) => tl!("No models for this job yet. Find one in Browse."),
+                (false, None) => tl!("No models yet. Find one in Browse."),
+            };
             ui.label(RichText::new(msg).color(t.text_dim));
             return;
         }
@@ -461,6 +477,7 @@ impl Library {
             }
         };
         let gpu = crate::services().status().gpu.map(|g| g.vram_total as f64 / 1e9);
+        column_titles(ui, t);
         for (title, rows) in groups.into_iter().filter(|(_, rows)| !rows.is_empty()) {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -492,7 +509,8 @@ impl Library {
                     ui.add(egui::Label::new(RichText::new(&e.title).strong().color(t.text)).truncate());
                     ui.add(egui::Label::new(RichText::new(&detail).size(11.0).color(t.text_dim)).truncate());
                 });
-                // Fixed column widths keep the licence, disk and memory columns aligned.
+                // Fixed column widths keep the licence, disk and memory columns aligned with
+                // column_titles.
                 let chip = licence_chip(ui, &e.verdict);
                 ui.add_space((232.0 - chip.rect.width()).max(0.0));
                 let size = ui.label(RichText::new(disk).color(t.text_dim));
@@ -561,7 +579,14 @@ impl Library {
             };
             let r = ui.add_enabled_ui(reason.is_none(), |ui| widgets::secondary_button(ui, "Delete", 0.0)).inner;
             let r = if let Some(reason) = reason { li_ui_kit::widgets::disabled_reason_tooltip(r, reason) } else { r };
-            let (bytes, _) = crate::removal::plan(&e.removal);
+            let bytes = match &self.freed {
+                Some((key, bytes)) if *key == e.key => *bytes,
+                _ => {
+                    let (bytes, _) = crate::removal::plan(&e.removal);
+                    self.freed = Some((e.key.clone(), bytes));
+                    bytes
+                }
+            };
             ui.label(
                 RichText::new(li_i18n::fmt(tl!("Moves {size} to the desktop trash"), &[("size", &li_ai::download::human_bytes(bytes))]))
                     .size(11.0)
@@ -574,19 +599,32 @@ impl Library {
     }
 }
 
+/// The row of column titles above the groups, at the widths each row's columns take.
+fn column_titles(ui: &mut egui::Ui, t: &Tokens) {
+    let title = |s: &str| RichText::new(s).size(11.0).strong().color(t.text_dim);
+    ui.horizontal(|ui| {
+        ui.add_space(16.0);
+        ui.vertical(|ui| {
+            ui.set_width((ui.available_width() - 330.0).max(160.0));
+            ui.label(title(tl!("Model")));
+        });
+        let licence = ui.label(title(tl!("Licence")));
+        ui.add_space((232.0 - licence.rect.width()).max(0.0));
+        let disk = ui.label(title(tl!("Disk")));
+        ui.add_space((70.0 - disk.rect.width()).max(0.0));
+        ui.label(title(tl!("VRAM need")));
+    });
+}
+
 /// Moves the model's files to the desktop trash on a worker; the slot gets the outcome to show.
 fn delete(title: String, target: Removal) -> Slot<String> {
     let slot: Slot<String> = Arc::new(Mutex::new(None));
     let out = slot.clone();
     let lang = li_i18n::current();
+    let name = title.clone();
     let work = move || {
         li_i18n::set_current(lang);
-        let note = match crate::removal::remove(&target, &|p| li_ai::trash::move_to_trash(p).map(|_| ())) {
-            Ok((freed, _)) => {
-                li_i18n::fmt(tl!("Moved {name} to the trash ({size} freed)"), &[("name", &title), ("size", &li_ai::download::human_bytes(freed))])
-            }
-            Err(e) => li_i18n::fmt(tl!("Couldn't delete {name}: {error}"), &[("name", &title), ("error", &format!("{e:#}"))]),
-        };
+        let note = outcome(&name, crate::removal::remove(&target, &|p| li_ai::trash::move_to_trash(p).map(|_| ())));
         if let Ok(mut o) = out.lock() {
             *o = Some(note);
         }
@@ -594,9 +632,20 @@ fn delete(title: String, target: Removal) -> Slot<String> {
     if let Err(e) = std::thread::Builder::new().name("model-delete".into()).spawn(work)
         && let Ok(mut o) = slot.lock()
     {
-        *o = Some(e.to_string());
+        *o = Some(outcome(&title, Err(e.into())));
     }
     slot
+}
+
+/// The note a deletion leaves.
+fn outcome(title: &str, removed: anyhow::Result<(u64, Vec<String>)>) -> String {
+    match removed {
+        Ok((freed, kept)) => {
+            let note = li_i18n::fmt(tl!("Moved {name} to the trash ({size} freed)"), &[("name", title), ("size", &li_ai::download::human_bytes(freed))]);
+            if kept.is_empty() { note } else { format!("{note} · {}", li_i18n::fmt(tl!("kept {files}"), &[("files", &kept.join(", "))])) }
+        }
+        Err(e) => li_i18n::fmt(tl!("Couldn't delete {name}: {error}"), &[("name", title), ("error", &format!("{e:#}"))]),
+    }
 }
 
 /// The browser's installs that are running, paused or failed, with their controls.

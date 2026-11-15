@@ -104,3 +104,23 @@ fn a_job_filter_lists_that_job_only_and_a_row_opens_its_delete() {
     h.get_by_label("Delete");
     h.get_by_label("Show in folder");
 }
+
+#[test]
+fn a_deletion_that_keeps_shared_or_mismatched_files_names_them() {
+    let note = outcome("Klein", Ok((1 << 30, vec!["qwen_3_4b.safetensors".into()])));
+    assert!(note.starts_with("Moved Klein to the trash"), "{note}");
+    assert!(note.contains("kept qwen_3_4b.safetensors"), "{note}");
+}
+
+#[test]
+fn an_empty_library_on_all_jobs_says_so_and_reopening_drops_the_last_deletion_note() {
+    let _lock = crate::testing::engine(crate::EngineStatus::default());
+    let mut h = harness(Vec::new());
+    h.get_by_label("No models yet. Find one in Browse.");
+    h.state_mut().note = Some("Moved Klein to the trash (1 GB freed)".into());
+    h.run_steps(2);
+    h.get_by_label("Moved Klein to the trash (1 GB freed)");
+    h.state_mut().open(None);
+    h.run_steps(2);
+    assert!(h.query_by_label("Moved Klein to the trash (1 GB freed)").is_none());
+}
