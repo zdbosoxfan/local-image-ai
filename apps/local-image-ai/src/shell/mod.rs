@@ -39,13 +39,23 @@ pub struct Shell {
     layers: layers::Layers,
     /// The Hand tool is picked on the rail instead of a selection tool.
     hand: bool,
+    /// Generate was once picked in the workspace row; from then on its workspace shows with no
+    /// image open. Picking it on the start screen first keeps the start screen, which lists what
+    /// it needs.
+    generate_picked: bool,
 }
 
 impl Shell {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         li_ui_kit::fonts::install_editor(&cc.egui_ctx);
         li_ui_kit::theme::apply_tokens(&cc.egui_ctx, Tokens::whitesur());
-        Self { menu: menu::Menu::default(), view: view::View::new(cc.wgpu_render_state.as_ref()), layers: layers::Layers::default(), hand: false }
+        Self {
+            menu: menu::Menu::default(),
+            view: view::View::new(cc.wgpu_render_state.as_ref()),
+            layers: layers::Layers::default(),
+            hand: false,
+            generate_picked: false,
+        }
     }
 }
 
@@ -85,6 +95,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             for kind in JobKind::ALL {
                 if selection(ui, kind.label(), state.job == kind, SelectionStyle::Pill, None).clicked() {
                     state.job = kind;
+                    shell.generate_picked |= kind == JobKind::Generate;
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -139,7 +150,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         }
     });
     egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
-        if state.job == JobKind::Generate {
+        if state.job == JobKind::Generate && (shell.generate_picked || state.doc().is_some()) {
             jobs.generate.workspace(ui, state);
             return;
         }
