@@ -54,8 +54,8 @@ fn remove_engine(p: &Value) -> RemoveEngine {
     }
 }
 
-/// `includeShadow` (default on), `margin` (px, default [`li_ai::imaging::auto_margin`] of the
-/// document's long side) and `candidates` (1-4, default 3).
+/// `includeShadow` (default on) and `margin` (px, default [`li_ai::imaging::auto_margin`] of the
+/// document's long side).
 fn remove_options(p: &Value, size: Size) -> Result<li_ai::RemoveOptions> {
     const CMD: &str = "ai.remove";
     let include_shadow = match p.get("includeShadow") {
@@ -66,11 +66,7 @@ fn remove_options(p: &Value, size: Size) -> Result<li_ai::RemoveOptions> {
         None => li_ai::imaging::auto_margin(size.width.max(size.height)),
         Some(v) => v.as_u64().filter(|m| *m <= 1000).ok_or_else(|| bad(CMD, "`margin` must be 0-1000 px"))? as u32,
     };
-    let candidates = match p.get("candidates") {
-        None => 3,
-        Some(v) => v.as_u64().filter(|n| (1..=4).contains(n)).ok_or_else(|| bad(CMD, "`candidates` must be 1-4"))? as u32,
-    };
-    Ok(li_ai::RemoveOptions { margin, include_shadow, candidates })
+    Ok(li_ai::RemoveOptions { margin, include_shadow })
 }
 
 fn seed(p: &Value) -> u64 {
@@ -370,53 +366,22 @@ fn ai_remove(s: &mut Session, p: &Value) -> Result<Value> {
             let out = bridged(ctx, |ctl| li_ai::service().remove_patch_with(&rgb, &local, &engine, seed, &options, ctl))?;
             ctx.check()?;
             // Only the cleaned, grown selection changed; its coverage becomes the new layer's alpha.
-            let alpha = |x: u32, y: u32| out.mask.get_pixel(x, y)[0] as f32 / 255.0;
-            let surf = surface_from(&doc, region, &out.image, alpha)?;
-            // The candidates not used everywhere stay available as hidden layers.
-            let mut alternatives = Vec::new();
-            for k in 0..out.regions.iter().map(|r| r.candidates.len()).max().unwrap_or(0) {
-                if out.regions.iter().all(|r| r.picked == k) {
-                    continue;
-                }
-                if let Some((area, image)) = out.alternative(k) {
-                    ctx.check()?;
-                    let rect = Rect::from_xywh(region.x0 + area.x0 as i32, region.y0 + area.y0 as i32, area.width(), area.height());
-                    alternatives.push((k, surface_from(&doc, rect, &image, |x, y| alpha(area.x0 + x, area.y0 + y))?));
-                }
-            }
-            let candidates: Vec<Value> = out
-                .regions
-                .iter()
-                .enumerate()
-                .flat_map(|(i, r)| {
-                    r.candidates.iter().enumerate().map(move |(k, c)| {
-                        json!({ "region": i, "candidate": k, "seed": c.seed, "picked": k == r.picked,
-                                "score": c.score.total, "seam": c.score.seam, "luminance": c.score.luminance, "ghost": c.score.ghost })
-                    })
-                })
-                .collect();
+            let surf = surface_from(&doc, region, &out.image, |x, y| out.mask.get_pixel(x, y)[0] as f32 / 255.0)?;
             let selected = local.pixels().filter(|p| p[0] > 0).count();
             let repaired = out.mask.pixels().filter(|p| p[0] > 0).count();
             let grown = li_ai::imaging::bbox(&out.mask, 0).map(|b| [region.x0 + b.x0 as i32, region.y0 + b.y0 as i32, b.width() as i32, b.height() as i32]);
-            let report = json!({ "selectedPixels": selected, "repairedPixels": repaired, "repairedBounds": grown,
-                                 "margin": options.margin, "includeShadow": options.include_shadow, "candidates": candidates });
-            Ok((surf, alternatives, report))
+            Ok((
+                surf,
+                json!({ "selectedPixels": selected, "repairedPixels": repaired, "repairedBounds": grown, "margin": options.margin, "includeShadow": options.include_shadow }),
+            ))
         },
-        move |s, (surf, alternatives, report)| {
-            let (id, hidden) = s.edit(label, move |doc, active| {
-                let name = doc.next_layer_name("AI Remove");
-                let mut hidden = Vec::new();
-                for (k, surf) in alternatives {
-                    let mut l = Layer::raster(format!("{name} candidate {}", k + 1), surf.format());
-                    *crate::pixels_mut(&mut l)? = surf;
-                    l.visible = false;
-                    hidden.push(add_layer_above(doc, active, l).0);
-                }
-                let mut l = Layer::raster(name, surf.format());
+        move |s, (surf, report)| {
+            let id = s.edit(label, move |doc, active| {
+                let mut l = Layer::raster(doc.next_layer_name("AI Remove"), surf.format());
                 *crate::pixels_mut(&mut l)? = surf;
-                Ok((add_layer_above(doc, active, l), hidden))
+                Ok(add_layer_above(doc, active, l))
             })?;
-            let mut result = json!({ "layer": id.0, "bounds": [bbox.x0, bbox.y0, bbox.width(), bbox.height()], "alternativeLayers": hidden });
+            let mut result = json!({ "layer": id.0, "bounds": [bbox.x0, bbox.y0, bbox.width(), bbox.height()] });
             if let (Some(r), Some(extra)) = (result.as_object_mut(), report.as_object()) {
                 r.extend(extra.clone());
             }
@@ -661,7 +626,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "AI Remove",
             menu: &[],
             shortcut: None,
-            params: r#"{"points"?: [[x,y,pressure]], "size"?: px, "hardness"?: 0-100, "engine"?: "auto"|"lama"|"klein", "seed"?: int, "includeShadow"?: bool (default true), "margin"?: px (default 0.4% of the long side, at least 6), "candidates"?: 1-4 (default 3, Klein)} — without points, removes the selection; the result reports the repaired (grown) area and each candidate's score, and the unused candidates become hidden layers"#,
+            params: r#"{"points"?: [[x,y,pressure]], "size"?: px, "hardness"?: 0-100, "engine"?: "auto"|"lama"|"klein", "seed"?: int, "includeShadow"?: bool (default true), "margin"?: px (default 0.4% of the long side, at least 6)} — without points, removes the selection; the result reports the repaired (grown) area"#,
             enabled: has_doc,
             run: ai_remove,
             journal: true,
@@ -917,15 +882,7 @@ mod tests {
         let r = s.execute("ai.remove", json!({"points": [[100.0, 100.0, 1.0], [140.0, 110.0, 1.0]], "size": 30})).expect("remove");
         assert!(r.get("layer").is_some(), "{r}");
         assert!(r["repairedPixels"].as_u64() > r["selectedPixels"].as_u64(), "the default margin grows the repair: {r}");
-        assert_eq!(r["candidates"].as_array().map(Vec::len), Some(3), "{r}");
-        assert_eq!(r["alternativeLayers"].as_array().map(Vec::len), Some(2), "{r}");
-        let hidden = LayerId(r["alternativeLayers"][0].as_u64().expect("layer id"));
-        assert!(!s.active().expect("doc").doc.layer(hidden).expect("candidate layer").visible);
-        for bad in [json!({"margin": -1}), json!({"candidates": 5}), json!({"includeShadow": "yes"})] {
-            let mut p = json!({"points": [[100.0, 100.0, 1.0]]});
-            p.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
-            assert!(s.execute("ai.remove", p).is_err());
-        }
+        assert!(s.execute("ai.remove", json!({"points": [[100.0, 100.0, 1.0]], "margin": -1})).is_err());
         let names: Vec<String> = s.active().expect("doc").doc.walk().into_iter().map(|(_, _, l)| l.name.clone()).collect();
         assert!(names.iter().any(|n| n.starts_with("AI Remove")), "{names:?}");
         // Undo removes the layer in one step.

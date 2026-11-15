@@ -67,22 +67,13 @@ pub enum RemoveEngine {
     Auto { models_dir: std::path::PathBuf },
 }
 
-/// How AI Remove treats the selection. The default repairs exactly the selection with one sample.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How AI Remove treats the selection. The default repairs exactly the selection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RemoveOptions {
     /// Px added all round the selection (see [`imaging::auto_margin`]).
     pub margin: u32,
     /// Also grow into the object's cast shadow (see [`imaging::grow_removal_mask`]).
     pub include_shadow: bool,
-    /// Klein samples per region, 1-4; the best-scoring one is used (see
-    /// [`imaging::score_candidate`]). On-device LaMa always makes one.
-    pub candidates: u32,
-}
-
-impl Default for RemoveOptions {
-    fn default() -> Self {
-        RemoveOptions { margin: 0, include_shadow: false, candidates: 1 }
-    }
 }
 
 /// A repaired image and the selection that was actually repaired.
@@ -90,48 +81,6 @@ pub struct Removal {
     pub image: RgbFrame,
     /// The cleaned selection after growing: what was generated and is pasted.
     pub mask: GrayImage,
-    /// Every Klein candidate per region (empty for on-device LaMa).
-    pub regions: Vec<RegionCandidates>,
-}
-
-/// The candidates generated for one removal region.
-pub struct RegionCandidates {
-    /// The index of the candidate used in [`Removal::image`].
-    pub picked: usize,
-    pub candidates: Vec<Candidate>,
-    /// The bounds of the region's repaired pixels in the image; candidates keep only this area.
-    area: Rect,
-    /// The repaired selection over `area`.
-    mask: GrayImage,
-}
-
-/// One Klein sample for a region, blended into its crop.
-pub struct Candidate {
-    pub seed: u64,
-    pub score: imaging::CandidateScore,
-    /// The blended pixels over the region's area.
-    blended: RgbFrame,
-}
-
-impl Removal {
-    /// The result with candidate `k` used in every region, over the bounds of every region's
-    /// repaired pixels (the only place alternatives differ from [`Self::image`]), or `None` if a
-    /// region has fewer candidates.
-    pub fn alternative(&self, k: usize) -> Option<(Rect, RgbFrame)> {
-        let area =
-            self.regions.iter().map(|r| r.area).reduce(|a, b| Rect { x0: a.x0.min(b.x0), y0: a.y0.min(b.y0), x1: a.x1.max(b.x1), y1: a.y1.max(b.y1) })?;
-        let mut out = self.image.crop(area.x0 as usize, area.y0 as usize, area.width() as usize, area.height() as usize);
-        for r in &self.regions {
-            let c = r.candidates.get(k)?;
-            let (dx, dy) = ((r.area.x0 - area.x0) as usize, (r.area.y0 - area.y0) as usize);
-            for (x, y, m) in r.mask.enumerate_pixels() {
-                if m[0] > 0 {
-                    out.set(dx + x as usize, dy + y as usize, c.blended.get(x as usize, y as usize));
-                }
-            }
-        }
-        Some((area, out))
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -434,6 +383,7 @@ impl Ai {
         self.remove_output(image, mask, engine, seed, options, ctl, true)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn remove_output(
         &self,
         image: &RgbFrame,
@@ -453,48 +403,45 @@ impl Ai {
             bail!("Paint over what you want to remove first.");
         }
         ctl.set_stage(Stage::Preparing);
-        let object = mask;
-        let mask = imaging::grow_removal_mask(image, &object, options.margin, options.include_shadow);
+        let mask = imaging::grow_removal_mask(image, &mask, options.margin, options.include_shadow);
+        let image = self.remove_grown(image, &mask, engine, seed, ctl, patch)?;
+        Ok(Removal { image, mask })
+    }
+
+    fn remove_grown(&self, image: &RgbFrame, mask: &GrayImage, engine: &RemoveEngine, seed: u64, ctl: &JobControl, patch: bool) -> Result<RgbFrame> {
         let local = |models_dir: &std::path::Path| {
             ctl.set_message("Loading on-device AI Remove");
             let model = li_seg::lama::shared(catalog::on_device_default(li_seg::Group::Remove), models_dir, &|| ctl.check())?;
             ctl.check()?;
             ctl.set_message("Removing on this computer");
             let progress = |done: usize, total: usize| ctl.set_step(done as u32, total as u32);
-            let out =
-                if patch { model.run_patch_frame(image, &mask, &|| ctl.check(), &progress) } else { model.run_frame(image, &mask, &|| ctl.check(), &progress) };
-            out.map(|image| (image, Vec::new()))
+            if patch { model.run_patch_frame(image, mask, &|| ctl.check(), &progress) } else { model.run_frame(image, mask, &|| ctl.check(), &progress) }
         };
-        let (image, regions) = match engine {
-            RemoveEngine::Lama { models_dir } => local(models_dir)?,
-            RemoveEngine::Auto { .. } | RemoveEngine::Klein => match self.inventory() {
-                Ok(info) => self.remove_klein(image, &mask, &object, seed, options.candidates.clamp(1, 4), &info, ctl)?,
-                Err(_) if matches!(engine, RemoveEngine::Auto { .. }) => {
-                    let RemoveEngine::Auto { models_dir } = engine else { unreachable!() };
-                    local(models_dir)?
-                }
-                Err(error) => return Err(error),
-            },
+        if let RemoveEngine::Lama { models_dir } = engine {
+            return local(models_dir);
+        }
+        let info = match self.inventory() {
+            Ok(info) => info,
+            Err(_) if matches!(engine, RemoveEngine::Auto { .. }) => {
+                let RemoveEngine::Auto { models_dir } = engine else { unreachable!() };
+                return local(models_dir);
+            }
+            Err(error) => return Err(error),
         };
-        Ok(Removal { image, mask, regions })
+        match engine {
+            RemoveEngine::Lama { .. } => unreachable!(),
+            RemoveEngine::Auto { .. } | RemoveEngine::Klein => self.remove_klein(image, mask, seed, &info, ctl),
+        }
     }
 
-    fn remove_klein(
-        &self,
-        image: &RgbFrame,
-        mask: &GrayImage,
-        object: &GrayImage,
-        seed: u64,
-        candidates: u32,
-        info: &ObjectInfo,
-        ctl: &JobControl,
-    ) -> Result<(RgbFrame, Vec<RegionCandidates>)> {
+    fn remove_klein(&self, image: &RgbFrame, mask: &GrayImage, seed: u64, info: &ObjectInfo, ctl: &JobControl) -> Result<RgbFrame> {
         let a = self.resolve(ModelId::KleinRemove, "bf16", info)?;
         let (w, h) = mask.dimensions();
         let regions = imaging::plan_regions(mask, 64);
         let mut current = image.clone();
-        let mut results = Vec::with_capacity(regions.len());
         for (i, region) in regions.iter().enumerate() {
+            ctl.check()?;
+            ctl.set_message(if regions.len() > 1 { format!("Area {} of {}", i + 1, regions.len()) } else { String::new() });
             let region_mask = GrayImage::from_fn(w, h, |x, y| {
                 let inside = x >= region.x0 && x < region.x1 && y >= region.y0 && y < region.y1;
                 Luma([if inside { mask.get_pixel(x, y)[0] } else { 0 }])
@@ -505,55 +452,29 @@ impl Ai {
             let in_crop = Rect { x0: region.x0 - b.x0, y0: region.y0 - b.y0, x1: region.x1 - b.x0, y1: region.y1 - b.y0 };
             // The wire is 8-bit PNG; everything around it stays float.
             let highlighted = imaging::klein_highlight(&crop.to_rgb8(), in_crop);
+            let region_seed = seed.wrapping_add(i as u64);
+            let built = workflows::klein_remove(&a.files, highlighted.width(), highlighted.height(), region_seed);
             let png = imaging::encode_png(&highlighted)?;
+            let bytes = self.run(built.graph, &[(built.image_nodes[0].clone(), png)], ctl)?;
+            let out = imaging::decode_frame(&bytes)?.rgb();
+            if (out.width as u32, out.height as u32) != highlighted.dimensions() {
+                bail!("The removal model returned an unexpected size.");
+            }
+            let mut generated = out.resize(bw, bh, li_raster::Filter::Lanczos3);
+            generated.clamp01();
             let crop_mask = imageops::crop_imm(&region_mask, b.x0, b.y0, b.width(), b.height()).to_image();
-            let Some(m) = imaging::bbox(&crop_mask, 0) else { continue };
-            let area_mask = imageops::crop_imm(&crop_mask, m.x0, m.y0, m.width(), m.height()).to_image();
-            let crop_object = GrayImage::from_fn(b.width(), b.height(), |x, y| {
-                let (gx, gy) = (b.x0 + x, b.y0 + y);
-                let inside = gx >= region.x0 && gx < region.x1 && gy >= region.y0 && gy < region.y1;
-                Luma([if inside { object.get_pixel(gx, gy)[0] } else { 0 }])
-            });
-            let mut options = Vec::with_capacity(candidates as usize);
-            for k in 0..candidates as usize {
-                ctl.check()?;
-                let mut message = Vec::new();
-                if regions.len() > 1 {
-                    message.push(format!("Area {} of {}", i + 1, regions.len()));
-                }
-                if candidates > 1 {
-                    message.push(format!("Candidate {} of {candidates}", k + 1));
-                }
-                ctl.set_message(message.join(" · "));
-                // Candidate 0 keeps the single-sample seeds; later ones never collide with them.
-                let candidate_seed = seed.wrapping_add((k * regions.len() + i) as u64);
-                let built = workflows::klein_remove(&a.files, highlighted.width(), highlighted.height(), candidate_seed);
-                let bytes = self.run(built.graph, &[(built.image_nodes[0].clone(), png.clone())], ctl)?;
-                let out = imaging::decode_frame(&bytes)?.rgb();
-                if (out.width as u32, out.height as u32) != highlighted.dimensions() {
-                    bail!("The removal model returned an unexpected size.");
-                }
-                let mut generated = out.resize(bw, bh, li_raster::Filter::Lanczos3);
-                generated.clamp01();
-                let mut blended = imaging::poisson_blend_frame(&crop, &generated, &crop_mask);
-                // Generated well below native resolution, the fill is smoother than the photo's grain.
-                if bw.max(bh) > 2048 || (highlighted.width() as f64 / bw as f64) < 0.9 {
-                    imaging::restore_grain(&mut blended, &crop_mask, candidate_seed);
-                }
-                let score = imaging::score_candidate(&crop, &blended, &crop_mask, &crop_object);
-                let blended = blended.crop(m.x0 as usize, m.y0 as usize, m.width() as usize, m.height() as usize);
-                options.push(Candidate { seed: candidate_seed, score, blended });
+            let mut blended = imaging::poisson_blend_frame(&crop, &generated, &crop_mask);
+            // Generated well below native resolution, the fill is smoother than the photo's grain.
+            if bw.max(bh) > 2048 || (highlighted.width() as f64 / bw as f64) < 0.9 {
+                imaging::restore_grain(&mut blended, &crop_mask, region_seed);
             }
-            let picked = (0..options.len()).min_by(|&p, &q| options[p].score.total.total_cmp(&options[q].score.total)).unwrap_or(0);
-            let area = Rect { x0: b.x0 + m.x0, y0: b.y0 + m.y0, x1: b.x0 + m.x1, y1: b.y0 + m.y1 };
-            for (x, y, v) in area_mask.enumerate_pixels() {
-                if v[0] > 0 {
-                    current.set(area.x0 as usize + x as usize, area.y0 as usize + y as usize, options[picked].blended.get(x as usize, y as usize));
+            for (x, y, m) in crop_mask.enumerate_pixels() {
+                if m[0] > 0 {
+                    current.set(bx + x as usize, by + y as usize, blended.get(x as usize, y as usize));
                 }
             }
-            results.push(RegionCandidates { picked, candidates: options, area, mask: area_mask });
         }
-        Ok((current, results))
+        Ok(current)
     }
 
     /// Generative fill: regenerates only the selected area according to `prompt` with FLUX.2

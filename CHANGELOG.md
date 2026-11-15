@@ -52,8 +52,6 @@ All notable changes to Local Image are recorded here. The format follows
   selection grows by a margin (0.4% of the long side, at least 6 px) and, with Include shadow (on
   by default), into the object's cast shadow; `ai.remove` takes `includeShadow` and `margin` and
   reports the repaired area. Fills generated below full resolution get the photo's grain back.
-  Klein makes three candidates by default (`candidates`, 1-4), keeps the best-scoring one and adds
-  the others as hidden layers; each extra candidate costs one more generation.
 
 - The on-device background-removal models changed so their masks can be used for client work: Fast
   is now InSPyReNet (395 MB) and Better Quality is the new BiRefNet lite (224 MB), both MIT
