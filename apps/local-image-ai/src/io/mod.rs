@@ -162,6 +162,9 @@ mod tests {
     #[test]
     fn saving_over_puts_the_original_in_the_trash_and_the_result_in_its_place() {
         let dir = std::env::temp_dir().join(format!("li-ai-io-overwrite-{}", std::process::id()));
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("deck.png");
         let base = Image::from_u8(8, 8, ChannelLayout::Rgb, vec![30; 192]).unwrap();
