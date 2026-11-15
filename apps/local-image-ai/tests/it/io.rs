@@ -1,0 +1,164 @@
+//! Opening, saving and crash recovery on synthetic files in a temporary folder.
+
+use std::path::{Path, PathBuf};
+
+use li_ai_doc::{JobKind, Mask};
+use lightcraft_tiff::{ByteOrder, IfdBuilder, ImageData, TiffWriter, Value, tags};
+use local_image_ai::app::AppState;
+use local_image_ai::io::{self, SaveMode};
+use local_image_ai::settings::Settings;
+use photocraft_codecs::{ChannelLayout, EncodeOptions, Format, Image, Metadata, SampleType};
+
+const IIM: &[u8] = b"\x1c\x02\x00\x00\x02\x00\x04\x1c\x02\x74\x00\x10Synthetic Studio";
+const XMP: &str = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description \
+                   rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:rights><rdf:Alt><rdf:li xml:lang=\"x-default\">Synthetic \
+                   Studio</rdf:li></rdf:Alt></dc:rights></rdf:Description></rdf:RDF></x:xmpmeta>";
+const DISCLOSED: &str = "compositeWithTrainedAlgorithmicMedia";
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("li-ai-io-{name}-{}", std::process::id()));
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// An RGB ICC header: enough for the codecs, which carry the profile as bytes.
+fn icc() -> Vec<u8> {
+    let mut icc = vec![7; 132];
+    icc[..4].copy_from_slice(&132u32.to_be_bytes());
+    icc[16..20].copy_from_slice(b"RGB ");
+    icc[36..40].copy_from_slice(b"acsp");
+    icc
+}
+
+fn gradient(width: u32, height: u32) -> Vec<u16> {
+    (0..width * height * 3).map(|i| (i * 211 % 65_536) as u16).collect()
+}
+
+/// A 16-bit RGB TIFF as Photoshop writes one: ICC, XMP, an EXIF directory with a copyright, and
+/// IPTC-NAA stored as LONGs.
+fn camera_tiff(width: u32, height: u32) -> Vec<u8> {
+    let pixels: Vec<u8> = gradient(width, height).iter().flat_map(|v| v.to_le_bytes()).collect();
+    let iptc = IIM.chunks(4).map(|c| u32::from_le_bytes([c[0], *c.get(1).unwrap_or(&0), *c.get(2).unwrap_or(&0), *c.get(3).unwrap_or(&0)])).collect();
+    let mut ifd = IfdBuilder::new()
+        .with(tags::IMAGE_WIDTH, Value::Long(vec![width]))
+        .with(tags::IMAGE_LENGTH, Value::Long(vec![height]))
+        .with(tags::BITS_PER_SAMPLE, Value::Short(vec![16; 3]))
+        .with(tags::COMPRESSION, Value::Short(vec![1]))
+        .with(tags::PHOTOMETRIC, Value::Short(vec![2]))
+        .with(tags::SAMPLES_PER_PIXEL, Value::Short(vec![3]))
+        .with(tags::PLANAR_CONFIGURATION, Value::Short(vec![1]))
+        .with(tags::ICC_PROFILE, Value::Undefined(icc()))
+        .with(tags::XMP, Value::Byte(XMP.as_bytes().to_vec()))
+        .with(tags::IPTC_NAA, Value::Long(iptc));
+    ifd.set_child(tags::EXIF_IFD, IfdBuilder::new().with(42032, Value::Ascii("Synthetic Studio".into())));
+    ifd.set_image(ImageData::Strips { rows_per_strip: height, strips: vec![pixels] });
+    TiffWriter::new(ByteOrder::Little, false).write(&[ifd]).unwrap()
+}
+
+/// Opens `path` and adds one Remove result over a feathered square at (x, y).
+fn open_with_result(state: &mut AppState, path: &Path, (x, y): (u32, u32), kind: JobKind) {
+    let image = io::open(path).unwrap();
+    let sample = image.sample_type();
+    state.add_doc(path.file_name().unwrap().to_string_lossy().into(), Some(path.to_owned()), image).unwrap();
+    let doc = &mut state.doc_mut().unwrap().doc;
+    let coverage = vec![0, 128, 255, 255, 128, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0];
+    doc.paint_mask(x, y, Mask { width: 4, height: 4, data: coverage }).unwrap();
+    let job = doc.start_job(kind).unwrap();
+    let (w, h) = (job.rect().width(), job.rect().height());
+    let patch = match sample {
+        SampleType::U16 => Image::from_u16(w, h, ChannelLayout::Rgba, &vec![40_000; (w * h * 4) as usize]).unwrap(),
+        _ => Image::from_u8(w, h, ChannelLayout::Rgba, vec![200; (w * h * 4) as usize]).unwrap(),
+    };
+    doc.attach_result(job, patch, serde_json::json!({ "seed": 7 })).unwrap();
+}
+
+fn decode(path: &Path) -> Image {
+    photocraft_codecs::decode(&std::fs::read(path).unwrap()).unwrap()
+}
+
+#[test]
+fn a_16_bit_tiff_copy_changes_only_masked_pixels_and_keeps_icc_exif_iptc_and_xmp() {
+    let dir = temp_dir("tiff");
+    let original = dir.join("patio.tif");
+    let bytes = camera_tiff(32, 24);
+    std::fs::write(&original, &bytes).unwrap();
+    let mut state = AppState::new(Settings::default());
+    open_with_result(&mut state, &original, (10, 6), JobKind::Remove);
+
+    let copy = io::save(state.doc().unwrap(), SaveMode::Copy, false).unwrap();
+    assert_eq!(copy, dir.join("patio-ai.tif"));
+    assert_eq!(std::fs::read(&original).unwrap(), bytes, "the original is never touched");
+    let saved = decode(&copy);
+    assert_eq!((saved.dimensions(), saved.layout(), saved.sample_type()), ((32, 24), ChannelLayout::Rgb, SampleType::U16));
+    let (before, after) = (decode(&original).to_u16_samples().unwrap(), saved.to_u16_samples().unwrap());
+    let mask = state.doc().unwrap().doc.layers()[0].mask.clone();
+    for (i, (b, a)) in before.iter().zip(&after).enumerate() {
+        let (x, y) = ((i / 3) % 32, i / 3 / 32);
+        let masked = (10..14).contains(&x) && (6..10).contains(&y) && mask.get(x - 10, y - 6) > 0;
+        assert_eq!(masked, b != a, "pixel ({x}, {y}) changed only if masked");
+    }
+    assert_eq!(saved.icc, Some(icc()));
+    assert!(saved.meta.xmp.as_deref().is_some_and(|x| x.contains("Synthetic") && !x.contains(DISCLOSED)));
+    assert!(saved.meta.exif.as_deref().is_some_and(|e| e.windows(16).any(|w| w == b"Synthetic Studio")), "EXIF is kept");
+    let resources = saved.meta.photoshop_resources.expect("IPTC is kept in the Photoshop resources");
+    assert!(resources.windows(IIM.len()).any(|w| w == IIM));
+
+    let mut open = state.docs.pop().unwrap();
+    open.path = Some(copy);
+    assert_eq!(io::save(&open, SaveMode::Copy, false).unwrap(), dir.join("patio-ai-2.tif"), "a copy of a copy is numbered");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_jpeg_copy_keeps_its_iptc_exif_icc_and_xmp_and_can_disclose_ai_use() {
+    let dir = temp_dir("jpeg");
+    let original = dir.join("deck.jpg");
+    let exif = TiffWriter::new(ByteOrder::Big, false).write(&[IfdBuilder::new().with(tags::COPYRIGHT, Value::Ascii("Synthetic Studio".into()))]).unwrap();
+    let image = Image::from_u8(16, 16, ChannelLayout::Rgb, vec![90; 16 * 16 * 3]).unwrap().with_icc(Some(icc())).with_meta(Metadata {
+        exif: Some(exif),
+        xmp: Some(XMP.into()),
+        ..Default::default()
+    });
+    let jpeg = photocraft_codecs::encode(&image, Format::Jpeg, &EncodeOptions::default()).unwrap();
+    let mut app13 = b"Photoshop 3.0\08BIM\x04\x04\0\0".to_vec();
+    app13.extend_from_slice(&(IIM.len() as u32).to_be_bytes());
+    app13.extend_from_slice(IIM);
+    let mut file = jpeg[..2].to_vec();
+    file.extend_from_slice(&[0xff, 0xed]);
+    file.extend_from_slice(&((app13.len() + 2) as u16).to_be_bytes());
+    file.extend_from_slice(&app13);
+    file.extend_from_slice(&jpeg[2..]);
+    std::fs::write(&original, &file).unwrap();
+    let mut state = AppState::new(Settings::default());
+    open_with_result(&mut state, &original, (4, 4), JobKind::Remove);
+
+    let plain = std::fs::read(io::save(state.doc().unwrap(), SaveMode::Copy, false).unwrap()).unwrap();
+    let disclosed = std::fs::read(io::save(state.doc().unwrap(), SaveMode::Copy, true).unwrap()).unwrap();
+    for saved in [&plain, &disclosed] {
+        let found = lightcraft_meta::jpeg_segments(saved);
+        assert_eq!(found.iptc.as_deref(), Some(IIM));
+        assert_eq!(found.icc, Some(icc()));
+        assert!(found.exif.is_some_and(|e| e.windows(16).any(|w| w == b"Synthetic Studio")));
+        assert!(found.xmp.as_deref().is_some_and(|x| x.contains("Synthetic")), "the existing XMP stays");
+    }
+    assert!(!lightcraft_meta::jpeg_segments(&plain).xmp.unwrap().contains(DISCLOSED), "disclosure is off unless asked for");
+    assert!(lightcraft_meta::jpeg_segments(&disclosed).xmp.unwrap().contains(DISCLOSED));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn raw_files_are_refused_with_a_pointer_to_capture_one() {
+    let dir = temp_dir("raw");
+    let named = dir.join("frame.nef");
+    std::fs::write(&named, camera_tiff(4, 4)).unwrap();
+    let detected = dir.join("frame.tif");
+    std::fs::write(&detected, b"IIRO\x08\0\0\0").unwrap();
+    for path in [named, detected] {
+        let error = io::open(&path).unwrap_err().to_string();
+        assert!(error.contains("Capture One"), "{}: {error}", path.display());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

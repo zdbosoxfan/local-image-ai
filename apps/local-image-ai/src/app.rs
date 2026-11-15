@@ -179,7 +179,7 @@ impl App {
     /// Writes the active document flattened; returns where it went.
     pub fn save(&mut self, mode: SaveMode) -> anyhow::Result<PathBuf> {
         let open = self.state.doc().ok_or_else(|| anyhow::anyhow!("open an image first"))?;
-        let path = io::save(open, mode)?;
+        let path = io::save(open, mode, self.state.settings.disclose_ai)?;
         if let Some(open) = self.state.doc_mut() {
             open.path = Some(path.clone());
         }

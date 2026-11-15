@@ -4345,6 +4345,7 @@ name = "local-image-ai"
 version = "0.8.0-alpha"
 dependencies = [
  "anyhow",
+ "dirs",
  "eframe",
  "egui",
  "egui_kittest",
@@ -4353,6 +4354,8 @@ dependencies = [
  "li-canvas",
  "li-i18n",
  "li-ui-kit",
+ "lightcraft-meta",
+ "lightcraft-tiff",
  "photocraft-codecs",
  "serde_json",
 ]
