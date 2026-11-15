@@ -55,6 +55,17 @@ All notable changes to Local Image are recorded here. The format follows
 - Generative Fill and Generate Background now run on FLUX.2 Klein 4B instead of Qwen Image 2.1.
   Their old "engine" setting is ignored.
 
+- Model downloads resume instead of starting over: a dropped connection continues where it
+  stopped, and a download cut off by a crash or logout continues on the next try. The whole file is
+  still checked against its SHA-256. Two windows or apps can no longer download the same file into
+  the same folder at once; the second one says the file is already being downloaded.
+
+### Fixed
+
+- The Model Browser no longer marks a Civitai model as fine for commercial use when its author
+  only allows selling or renting the model itself. It counts as commercial only when the author
+  allows selling the images it makes.
+
 ## [0.8.0-alpha] - 2026-10-29
 
 The first published alpha of the rebuilt Local Image. It was developed as 2.0.0-alpha.1, which was
