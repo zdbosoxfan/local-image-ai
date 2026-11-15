@@ -73,7 +73,8 @@
       "patterns": [
         "mistral_3_small_flux2"
       ],
-      "source": "hf:Comfy-Org/flux2-dev/split_files/text_encoders/mistral_3_small_flux2_fp8.safetensors"
+      "source": "hf:Comfy-Org/flux2-dev/split_files/text_encoders/mistral_3_small_flux2_fp8.safetensors",
+      "licence_id": "apache-2.0"
     },
     {
       "role": "vae",
@@ -101,7 +102,8 @@
             "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3"
           ]
         ]
-      }
+      },
+      "licence_id": "apache-2.0"
     }
   ],
   "vram_gb": 32,
@@ -113,5 +115,6 @@
   "hf_tags": [
     "flux2"
   ],
-  "models": []
+  "models": [],
+  "licence_id": "flux-non-commercial-2.1"
 }

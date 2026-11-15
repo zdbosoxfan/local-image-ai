@@ -1,0 +1,57 @@
+{
+  "licences": {
+    "apache-2.0": {
+      "name": "Apache License 2.0",
+      "url": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+      "verdict": "cleared"
+    },
+    "mit": {
+      "name": "MIT License",
+      "url": "https://opensource.org/license/mit",
+      "verdict": "cleared"
+    },
+    "mit-dis5k": {
+      "name": "MIT License",
+      "url": "https://opensource.org/license/mit",
+      "verdict": "cleared",
+      "caveat": "Partly trained on DIS5K, whose terms say non-commercial research; whether that binds MIT weights is unsettled."
+    },
+    "gpl-3.0": {
+      "name": "GNU General Public License v3.0",
+      "url": "https://www.gnu.org/licenses/gpl-3.0.txt",
+      "verdict": "cleared"
+    },
+    "krea-2-community": {
+      "name": "Krea 2 Community License v.1",
+      "url": "https://huggingface.co/krea/Krea-2-Turbo/blob/main/LICENSE.pdf",
+      "verdict": { "cleared_under": { "revenue_usd": 1000000 } }
+    },
+    "flux-kommunity-1.0": {
+      "name": "FLUX Kommunity License v1.0",
+      "url": "https://huggingface.co/black-forest-labs/flux-3-image-klein/blob/main/LICENSE.md",
+      "verdict": { "cleared_under": { "revenue_usd": 5000000 } }
+    },
+    "flux-non-commercial-2.1": {
+      "name": "FLUX Non-Commercial License v2.1",
+      "url": "https://huggingface.co/black-forest-labs/FLUX.2-dev/blob/main/LICENSE.md",
+      "verdict": { "owner_accepted": { "adr": "ADR-2026-11-14 s2(d)" } },
+      "caveat": "Section 2(d) allows commercial use of outputs; sections 1(c) and 4(a) restrict commercial use of the model and its data. Reviewers split on it; the owner accepted the output clause."
+    }
+  },
+  "on_device": {
+    "inspyrenet": "mit-dis5k",
+    "birefnet-lite": "mit-dis5k",
+    "big-lama": "apache-2.0",
+    "sky-mobileseg": "apache-2.0",
+    "depth-anything-v2-small": "apache-2.0",
+    "clip-b32-laion": "mit",
+    "yunet": "mit",
+    "sface": "apache-2.0",
+    "realplksr-2x": "mit",
+    "realplksr-4x": "mit",
+    "bsrgan-2x": "apache-2.0",
+    "bsrgan-4x": "apache-2.0",
+    "rawdenoise-nind": "gpl-3.0",
+    "denoise-nind": "gpl-3.0"
+  }
+}

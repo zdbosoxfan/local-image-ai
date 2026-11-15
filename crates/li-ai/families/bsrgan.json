@@ -31,6 +31,7 @@
       "presets": [
         {
           "variant": "default",
+          "licence_id": "apache-2.0",
           "label": "2\u00d7 GPU",
           "files": [
             {
@@ -60,6 +61,7 @@
       "presets": [
         {
           "variant": "default",
+          "licence_id": "apache-2.0",
           "label": "4\u00d7 GPU",
           "files": [
             {

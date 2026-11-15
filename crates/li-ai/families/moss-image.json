@@ -106,5 +106,6 @@
   "license": "Apache-2.0",
   "license_url": "https://huggingface.co/Comfy-Org/MOSS-Image",
   "license_summary": "Commercial use allowed.",
-  "commercial": "yes"
+  "commercial": "yes",
+  "licence_id": "apache-2.0"
 }

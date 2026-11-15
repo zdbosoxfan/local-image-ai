@@ -23,6 +23,7 @@ pub mod imaging;
 pub mod inpaint;
 pub mod inventory;
 pub mod library;
+pub mod licence;
 pub mod mock;
 pub mod mock_hub;
 pub mod modelsetup;

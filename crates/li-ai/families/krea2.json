@@ -90,5 +90,6 @@
   "license": "Krea 2 Community License",
   "license_url": "https://huggingface.co/Comfy-Org/Krea-2",
   "license_summary": "Commercial use only while yearly company revenue is under US$1M.",
-  "commercial": "limited"
+  "commercial": "limited",
+  "licence_id": "krea-2-community"
 }

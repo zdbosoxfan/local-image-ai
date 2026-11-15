@@ -77,7 +77,8 @@
       "patterns": [
         "qwen_2.5_vl_7b"
       ],
-      "source": "hf:Comfy-Org/Qwen-Image_ComfyUI/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors"
+      "source": "hf:Comfy-Org/Qwen-Image_ComfyUI/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
+      "licence_id": "apache-2.0"
     },
     {
       "role": "vae",
@@ -87,7 +88,8 @@
       "patterns": [
         "qwen_image_vae"
       ],
-      "source": "hf:Comfy-Org/Qwen-Image_ComfyUI/split_files/vae/qwen_image_vae.safetensors"
+      "source": "hf:Comfy-Org/Qwen-Image_ComfyUI/split_files/vae/qwen_image_vae.safetensors",
+      "licence_id": "apache-2.0"
     }
   ],
   "vram_gb": 24,

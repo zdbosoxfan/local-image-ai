@@ -38,6 +38,8 @@ pub struct Mirror {
     pub sha256: String,
     pub url: String,
     pub repo: String,
+    /// The record in `licences.json` covering this file ([`crate::licence`]).
+    pub licence_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
