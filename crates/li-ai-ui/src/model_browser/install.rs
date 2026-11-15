@@ -6,6 +6,7 @@
 use std::cell::RefCell;
 #[cfg(any(test, feature = "test-support"))]
 use std::collections::HashSet;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -39,6 +40,32 @@ pub(super) struct InstallRun {
     pub(super) resumed_at: u64,
     /// It stopped on Pause, keeping its partial files.
     pub(super) paused: bool,
+    /// Cancel was clicked before the worker stopped.
+    pub(super) cancelled: bool,
+}
+
+impl InstallRun {
+    /// Records that the worker stopped. A pause cancelled before the worker noticed it throws its
+    /// kept files away here: until the worker ends it holds the files' download lock.
+    pub(super) fn stopped(&mut self, paused: bool, model_dir: &Path) {
+        self.finished = true;
+        self.paused = paused;
+        if paused
+            && self.cancelled
+            && let Some(again) = &self.again
+        {
+            discard_kept(&again.plan, model_dir);
+        }
+    }
+}
+
+/// Removes the partial files a paused install of `plan` kept.
+fn discard_kept(plan: &Plan, model_dir: &Path) {
+    for f in &plan.files {
+        if let Err(e) = li_ai::download::discard_partial(&model_dir.join(&f.folder).join(&f.name)) {
+            log::warn!("Could not discard the paused download of {}: {e:#}", f.name);
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -72,7 +99,7 @@ pub struct Download {
     pub verdict: li_ai::licence::ClientUse,
 }
 
-/// The installs that are running, paused or failed, oldest first.
+/// The installs that are running, paused or failed, by title.
 pub fn downloads() -> Vec<Download> {
     with(|s| {
         let mut list: Vec<Download> = s
@@ -135,15 +162,12 @@ pub fn resume(id: &str) {
 /// Stops an install and forgets it; a paused one's kept files are thrown away.
 pub fn cancel(id: &str) {
     let Some(run) = with(|s| s.installs.remove(id)) else { return };
-    let Ok(run) = run.lock() else { return };
+    let Ok(mut run) = run.lock() else { return };
     run.ctl.cancel();
-    if let (true, Some(again)) = (run.paused, &run.again) {
-        let dir = AiSettings::load().model_dir();
-        for f in &again.plan.files {
-            if let Err(e) = li_ai::download::discard_partial(&dir.join(&f.folder).join(&f.name)) {
-                log::warn!("Could not discard the paused download of {}: {e:#}", f.name);
-            }
-        }
+    if !run.finished {
+        run.cancelled = true;
+    } else if let (true, Some(again)) = (run.paused, &run.again) {
+        discard_kept(&again.plan, &AiSettings::load().model_dir());
     }
 }
 
@@ -336,8 +360,7 @@ fn start_install(item: Item, plan: Plan, template: Option<Value>, settings: &AiS
             li_ai::modelsetup::fixes::adopt_template(&li_ai::modelsetup::Options::for_host(&host, model_dir), ui, name)
         });
         if let Ok(mut x) = r.lock() {
-            x.finished = true;
-            x.paused = ctl.is_paused();
+            x.stopped(ctl.is_paused(), &dir);
             match result {
                 Ok(setup) => {
                     x.note = setup.is_some().then(|| li_i18n::fmt(tl!("Set up “{name}” to run through its official template"), &[("name", &item.title)]));

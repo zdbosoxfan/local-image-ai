@@ -148,28 +148,30 @@ fn ds2_restoration_cards_supersede_pending_catalogue_fetch() {
     assert!(h.get_all_by_label("FBCNN · JPEG cleanup").count() > 0);
 }
 
+fn one_file_install() -> Option<install::Again> {
+    Some(install::Again {
+        item: Item { title: "Klein".into(), ..Default::default() },
+        plan: Plan {
+            files: vec![browser::PlannedFile {
+                name: "klein.safetensors".into(),
+                folder: "diffusion_models".into(),
+                url: String::new(),
+                bytes: 10,
+                sha256: String::new(),
+            }],
+            ..Default::default()
+        },
+        template: None,
+    })
+}
+
 #[test]
 fn downloads_list_running_paused_and_failed_installs_and_pause_keeps_the_job_resumable() {
-    let again = || {
-        Some(install::Again {
-            item: Item { title: "Klein".into(), ..Default::default() },
-            plan: Plan {
-                files: vec![browser::PlannedFile {
-                    name: "klein.safetensors".into(),
-                    folder: "diffusion_models".into(),
-                    url: String::new(),
-                    bytes: 10,
-                    sha256: String::new(),
-                }],
-                ..Default::default()
-            },
-            template: None,
-        })
-    };
-    let running = InstallRun { done: 4, total: 10, again: again(), ..Default::default() };
-    let paused = InstallRun { done: 4, total: 10, finished: true, paused: true, error: Some("Cancelled".into()), again: again(), ..Default::default() };
-    let failed = InstallRun { finished: true, error: Some("checksum".into()), again: again(), ..Default::default() };
-    let done = InstallRun { finished: true, again: again(), ..Default::default() };
+    let running = InstallRun { done: 4, total: 10, again: one_file_install(), ..Default::default() };
+    let paused =
+        InstallRun { done: 4, total: 10, finished: true, paused: true, error: Some("Cancelled".into()), again: one_file_install(), ..Default::default() };
+    let failed = InstallRun { finished: true, error: Some("checksum".into()), again: one_file_install(), ..Default::default() };
+    let done = InstallRun { finished: true, again: one_file_install(), ..Default::default() };
     let ctl = running.ctl.clone();
     with(|s| {
         *s = State::default();
@@ -192,5 +194,30 @@ fn downloads_list_running_paused_and_failed_installs_and_pause_keeps_the_job_res
     assert!(ctl.is_paused() && ctl.is_cancelled());
     cancel("c");
     assert_eq!(downloads().len(), 2);
+    with(|s| *s = State::default());
+}
+
+#[test]
+fn cancel_before_a_pause_takes_effect_still_discards_the_kept_files() {
+    let model_dir = std::env::temp_dir().join(format!("li-cancel-pausing-{}", std::process::id()));
+    let folder = model_dir.join("diffusion_models");
+    std::fs::create_dir_all(&folder).unwrap();
+    for kept in [".klein.safetensors.local-image.part", ".klein.safetensors.local-image.part.json"] {
+        std::fs::write(folder.join(kept), b"kept").unwrap();
+    }
+    let run = Arc::new(Mutex::new(InstallRun { done: 4, total: 10, again: one_file_install(), ..Default::default() }));
+    with(|s| {
+        *s = State::default();
+        s.installs.insert("a".into(), run.clone());
+    });
+    pause("a");
+    cancel("a");
+    // The worker notices the pause only now, after Cancel removed the run from the list.
+    let mut run = run.lock().unwrap();
+    let paused = run.ctl.is_paused();
+    run.stopped(paused, &model_dir);
+    let left = std::fs::read_dir(&folder).unwrap().count();
+    std::fs::remove_dir_all(&model_dir).unwrap();
+    assert_eq!(left, 0, "the pause's partial file and resume record are gone");
     with(|s| *s = State::default());
 }
