@@ -239,8 +239,9 @@ pub fn poisson_blend_frame(original: &RgbFrame, generated: &RgbFrame, mask: &Gra
         for x in 0..rw {
             let (gx, gy) = (r.x0 + x as u32, r.y0 + y as u32);
             let i = y * rw + x;
-            let on_edge = gx == 0 || gy == 0 || gx == w - 1 || gy == h - 1;
-            if inside(gx, gy) && !on_edge {
+            // Selected pixels on the document edge stay unknown: the solver treats the edge as
+            // Neumann, so the removed object's own pixels there never become boundary values.
+            if inside(gx, gy) {
                 unknown[i] = true;
             } else {
                 let o = original.get(gx as usize, gy as usize);
@@ -294,10 +295,10 @@ fn solve_membrane(w: usize, h: usize, unknown: &[bool], boundary: &[[f32; 3]]) -
                 for k in 0..3 {
                     cb[i][k] /= cnt[i];
                 }
-                // A coarse cell with any known fine cell stays a boundary only if fully known.
-                if cu[i] && cnt[i] >= 4.0 {
-                    cu[i] = false;
-                }
+                // Any known fine cell makes the coarse cell known; otherwise the one-pixel ring
+                // around a boxy selection vanishes at the first coarse level and the correction
+                // never reaches the middle.
+                cu[i] = false;
             }
         }
         let coarse = solve_membrane(cw, ch, &cu, &cb);
@@ -537,6 +538,52 @@ mod poisson_tests {
             let differing = old.as_raw().iter().zip(new.as_raw()).filter(|(a, b)| a != b).count();
             eprintln!("poisson {w}x{h}: adapter vs the previous blend max {diff} level(s), {differing} of {} samples differ", old.as_raw().len());
         }
+    }
+
+    /// Mean and max absolute error against `truth` over the selected pixels, in 8-bit levels.
+    fn error_inside(out: &RgbFrame, truth: &RgbFrame, mask: &GrayImage) -> (f32, f32) {
+        let (mut sum, mut max, mut n) = (0f32, 0f32, 0usize);
+        for (x, y, m) in mask.enumerate_pixels() {
+            if m[0] > 0 {
+                let (o, t) = (out.get(x as usize, y as usize), truth.get(x as usize, y as usize));
+                for k in 0..3 {
+                    let e = (o[k] - t[k]).abs() * 255.0;
+                    sum += e;
+                    max = max.max(e);
+                    n += 1;
+                }
+            }
+        }
+        (sum / n as f32, max)
+    }
+
+    fn textured(w: usize, h: usize) -> RgbFrame {
+        RgbFrame::from_fn(w, h, |x, y| {
+            let t = 0.04 * ((x as f32 * 0.37).sin() * (y as f32 * 0.23).cos());
+            [0.35 + t + 0.1 * y as f32 / h as f32, 0.45 - t, 0.30 + 0.5 * t]
+        })
+    }
+
+    #[test]
+    fn poisson_corrects_the_middle_of_a_boxy_fill() {
+        let (w, h) = (320usize, 200usize);
+        let truth = textured(w, h);
+        // Klein's colour drift: a smooth (linear, so harmonic) offset the blend must cancel exactly.
+        let generated = RgbFrame::from_fn(w, h, |x, y| truth.get(x, y).map(|v| v + 0.06 + 0.0002 * x as f32 - 0.0001 * y as f32));
+        let mask = GrayImage::from_fn(w as u32, h as u32, |x, y| Luma([if (40..280).contains(&x) && (40..160).contains(&y) { 255 } else { 0 }]));
+        let (mean, max) = error_inside(&poisson_blend_frame(&truth, &generated, &mask), &truth, &mask);
+        assert!(mean < 0.3 && max < 1.0, "rectangle fill keeps drift: mean {mean:.2}, max {max:.2} levels");
+    }
+
+    #[test]
+    fn poisson_ignores_the_object_where_the_selection_meets_the_document_edge() {
+        let (w, h) = (200usize, 160usize);
+        let background = textured(w, h);
+        let original = RgbFrame::from_fn(w, h, |x, y| if x < 60 && (50..110).contains(&y) { [0.8, 0.1, 0.1] } else { background.get(x, y) });
+        let generated = background.map(|p| p.map(|v| v + 0.05));
+        let mask = GrayImage::from_fn(w as u32, h as u32, |x, y| Luma([if x < 70 && (44..116).contains(&y) { 255 } else { 0 }]));
+        let (mean, max) = error_inside(&poisson_blend_frame(&original, &generated, &mask), &background, &mask);
+        assert!(mean < 0.3 && max < 1.5, "edge selection pulls the object in: mean {mean:.2}, max {max:.2} levels");
     }
 
     #[test]
