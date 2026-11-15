@@ -1,0 +1,24 @@
+[package]
+name = "li-canvas"
+description = "GPU image canvas for egui: tiled, mipmapped RGBA textures, damage-rect uploads and a view shader"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+eframe = { workspace = true, features = ["wgpu"] }
+egui.workspace = true
+half.workspace = true
+li-gpu.workspace = true
+log.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rayon.workspace = true
+
+[dev-dependencies]
+egui_kittest = { workspace = true, features = ["wgpu", "eframe"] }
+image.workspace = true
+li-testkit = { workspace = true, features = ["gpu"] }

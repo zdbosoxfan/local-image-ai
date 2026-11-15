@@ -11,6 +11,7 @@ workspace = true
 li-commands = { workspace = true, features = ["egui"] }
 # The shared crash-safe file writer (atomic replace, staged writes).
 li-fs.workspace = true
+li-canvas.workspace = true
 li-gpu.workspace = true
 li-keys = { workspace = true, features = ["egui"] }
 # The one translation engine (`tl!`, catalogs, languages).

@@ -3737,6 +3737,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "li-canvas"
+version = "0.8.0-alpha"
+dependencies = [
+ "eframe",
+ "egui",
+ "egui_kittest",
+ "half",
+ "image",
+ "li-gpu",
+ "li-testkit",
+ "log",
+ "rayon",
+]
+
+[[package]]
 name = "li-color"
 version = "0.8.0-alpha"
 dependencies = [
@@ -5921,6 +5936,7 @@ dependencies = [
  "image",
  "li-ai",
  "li-attributions",
+ "li-canvas",
  "li-color",
  "li-commands",
  "li-fs",

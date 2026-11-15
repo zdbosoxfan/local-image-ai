@@ -2,6 +2,7 @@
 use super::*;
 use crate::PhotocraftApp;
 use egui_kittest::Harness;
+use li_canvas::texel_to_f32;
 use photocraft_doc::{Color, ColorMode, Document, Fill, Layer, LayerContent, Path, SampleType, ShapeLayer, Size, Subpath};
 type H = Harness<'static, PhotocraftApp>;
 static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -78,7 +79,7 @@ fn assert_app_pixels(h: &mut H, doc: &Document, scale: f64) {
         },
     };
     let ppp = h.ctx.pixels_per_point();
-    let (origin, physical) = cb.placement(ppp);
+    let (origin, physical) = cb.view().placement(ppp);
     assert!((f64::from(physical) - scale).abs() < 1e-6);
     let mut count = 0;
     let mut max = 0.0f32;
@@ -548,7 +549,7 @@ fn closed_secondary_views_release_scaled_resources_and_restore_budget() {
                     .sum::<u64>()
             })
             .sum::<u64>();
-        (res.scaled_frames.len(), res.views.len(), bytes, res.compositor.as_ref().unwrap().memory_budget())
+        (res.scaled_frames.len(), res.core.views.len(), bytes, res.compositor.as_ref().unwrap().memory_budget())
     };
     let baseline = state();
     assert!(baseline.0 > 0 && baseline.2 > 0, "the live main view must own a scaled projection");
