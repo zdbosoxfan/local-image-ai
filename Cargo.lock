@@ -4375,6 +4375,7 @@ dependencies = [
  "li-ai-ui",
  "li-canvas",
  "li-i18n",
+ "li-matte",
  "li-raster",
  "li-seg",
  "li-ui-kit",

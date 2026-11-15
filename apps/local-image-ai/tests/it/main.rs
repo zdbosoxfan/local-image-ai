@@ -1,5 +1,6 @@
 //! The app driven through its window, without a GPU.
 
+mod cutout;
 mod io;
 mod models;
 mod remove;

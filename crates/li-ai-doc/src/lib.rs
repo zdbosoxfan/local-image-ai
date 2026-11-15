@@ -31,6 +31,8 @@ pub enum JobKind {
     QuickHeal,
     Generate,
     Edit,
+    /// The subject kept, its background replaced; covers the whole image.
+    Cutout,
 }
 
 #[derive(Clone, Debug)]
@@ -170,6 +172,17 @@ impl Document {
         let rank = self.next_id;
         self.next_id += 1;
         Ok(Job { kind, rect, mask: Arc::new(mask), target: None, rank })
+    }
+
+    /// Freezes the whole image for a job whose patch alpha decides which pixels change, so it needs
+    /// no painted mask and leaves the working mask alone.
+    pub fn start_whole_job(&mut self, kind: JobKind) -> Job {
+        let (width, height) = (self.mask.width, self.mask.height);
+        let rank = self.next_id;
+        self.next_id += 1;
+        // Mask dimensions fit i32: `Document::open` checks the base.
+        let rect = Region::new(0, 0, width as i32, height as i32);
+        Job { kind, rect, mask: Arc::new(Mask::filled(width, height, 255)), target: None, rank }
     }
 
     /// "Try again": the same job on the same mask, whose result becomes another candidate.

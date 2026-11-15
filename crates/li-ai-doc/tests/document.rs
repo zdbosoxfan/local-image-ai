@@ -311,3 +311,25 @@ fn starting_a_job_needs_a_painted_mask_inside_the_image() {
     assert_eq!(doc.paint_mask(10, 10, Mask::filled(8, 8, 255)), Err(Error::OutOfBounds));
     assert!(!doc.can_undo());
 }
+
+#[test]
+fn a_whole_image_job_changes_only_where_its_patch_is_opaque() {
+    let original = base(16, 8, ChannelLayout::Rgb, SampleType::U16);
+    let mut doc = Document::open(original.clone(), CAP).expect("supported base");
+    let job = doc.start_whole_job(JobKind::Cutout);
+    assert_eq!((job.rect().width(), job.rect().height()), (16, 8));
+    assert!(!doc.can_undo(), "starting the job leaves the working mask and history alone");
+
+    // The left half keeps the base; the right half becomes white.
+    let pixels: Vec<u8> = (0..16 * 8).flat_map(|i| if i % 16 < 8 { [0, 0, 0, 0] } else { [255; 4] }).collect();
+    doc.attach_result(job, Image::from_u8(16, 8, ChannelLayout::Rgba, pixels).expect("valid size"), json!({})).expect("patch fits");
+    let flat = doc.flatten();
+    for y in 0..8 {
+        for x in 0..16 {
+            for c in 0..3 {
+                let expected = if x < 8 { original.get(x, y, c) } else { 1.0 };
+                assert_eq!(flat.get(x, y, c), expected, "pixel {x},{y} channel {c}");
+            }
+        }
+    }
+}
