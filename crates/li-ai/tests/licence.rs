@@ -122,4 +122,11 @@ fn loras_inherit_the_verdict_of_their_base() {
     let header = li_ai::arch::parse_safetensors_json(&serde_json::to_vec(&header).unwrap()).unwrap();
     let detected = li_ai::identify::identify(&file.name, FileKind::Lora, Some(&header), li_ai::family::registry());
     assert_eq!(client_use(&file, Some(&detected)), ClientUse::ClearedUnder { revenue_usd: 1_000_000 });
+
+    // with no header, a substring guess from the name ("bernie" has "ernie") clears nothing; a
+    // profile's whole-word LoRA prefix in the name still names the base
+    let by_name = |name: &str| client_use(&named(Role::Lora, name), Some(&li_ai::identify::identify(name, FileKind::Lora, None, li_ai::family::registry())));
+    assert_eq!(by_name("bernie_style_lora.safetensors"), ClientUse::Unreviewed);
+    assert_eq!(by_name("calvin_klein_look_lora.safetensors"), ClientUse::Unreviewed);
+    assert_eq!(by_name("moss_image_forest_lora.safetensors"), ClientUse::Cleared);
 }

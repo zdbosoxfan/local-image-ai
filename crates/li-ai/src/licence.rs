@@ -123,9 +123,10 @@ pub fn client_use(file: &FileSpec, detected: Option<&Identity>) -> ClientUse {
     licences(file, detected).into_iter().map(|l| &l.verdict).max_by_key(|v| v.strictness()).cloned().unwrap_or(ClientUse::Unreviewed)
 }
 
-/// A base of unknown size matches every size, so the strictest applies.
+/// A base of unknown size matches every size, so the strictest applies. A bare substring guess
+/// from the name (evidence exactly "file name": "bernie" holds "ernie") names no base.
 fn base_licence_ids<'a>(ix: &'a Index, base: &Identity) -> Vec<&'a str> {
-    let Some(arch) = base.arch.as_deref() else { return Vec::new() };
+    let Some(arch) = base.arch.as_deref().filter(|_| base.evidence != "file name") else { return Vec::new() };
     ix.table
         .lora_bases
         .iter()

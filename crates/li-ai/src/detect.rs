@@ -309,7 +309,7 @@ pub fn lora_by_name(reg: &Registry, name: &str) -> Option<Match> {
                         .any(|(i, prefix)| !basename[..i].ends_with(char::is_alphanumeric) && !basename[i + prefix.len()..].starts_with(char::is_alphanumeric))
             })
         }) {
-            return Some(Match::plain(f.id.clone(), "file name"));
+            return Some(Match::plain(f.id.clone(), format!("file name ({} profile)", f.id)));
         }
     }
     arch::guess_from_name(name, arch::FileKind::Lora).map(|f| Match::plain(f, "file name"))
