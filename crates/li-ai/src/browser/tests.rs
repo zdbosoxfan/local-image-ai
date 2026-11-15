@@ -389,3 +389,24 @@ fn browse_and_install_against_the_mock() {
     assert_eq!(cache.fetch(&offline, &u0, true).unwrap(), (cached, true), "served from the cache after a real connection failure");
     let _ = std::fs::remove_dir_all(&models);
 }
+
+/// Civitai's `allowCommercialUse` lists what the author permits: `Image` is selling generated
+/// images; `Rent`, `RentCivit`, `Sell` and `SellMerge` cover running or selling the model itself.
+/// The API sends a JSON list or a Postgres array literal (`"{Image,RentCivit}"`).
+#[test]
+fn civitai_outputs_are_commercial_only_when_images_may_be_sold() {
+    let card = |allowed: serde_json::Value| {
+        let mut v = civitai();
+        v["items"][0]["allowCommercialUse"] = allowed;
+        parse_civitai(registry(), &v)[0].commercial
+    };
+    assert_eq!(card(json!(["Image", "RentCivit"])), Some(true));
+    assert_eq!(card(json!("{Image,RentCivit}")), Some(true));
+    assert_eq!(card(json!("Image")), Some(true));
+    assert_eq!(card(json!(["Sell"])), Some(false));
+    assert_eq!(card(json!(["Rent", "RentCivit", "Sell", "SellMerge"])), Some(false));
+    assert_eq!(card(json!("{RentCivit,Sell}")), Some(false));
+    assert_eq!(card(json!("None")), Some(false));
+    assert_eq!(card(json!([])), Some(false));
+    assert_eq!(card(json!(null)), None);
+}

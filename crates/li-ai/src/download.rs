@@ -1,7 +1,8 @@
 //! Verified downloads of model and LoRA files: HTTPS from an allow-list of hosts (checked on every
 //! redirect), streamed to a `.part` file with the exact byte count and SHA-256 enforced, then
 //! atomically linked into place without replacing another file. An existing file is accepted only if its size and hash match; it is never
-//! overwritten.
+//! overwritten. One download per target runs at a time, across apps; a dropped connection, or a
+//! partial file a killed process left, is continued with a `Range` request.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -16,6 +17,8 @@ use crate::comfy::JobControl;
 
 #[cfg(test)]
 mod tests_cancel;
+#[cfg(test)]
+mod tests_resume;
 #[cfg(test)]
 mod tests_tls;
 mod transport;
@@ -104,6 +107,28 @@ fn resolve_redirect(url: &str, loc: &str) -> Result<String> {
 /// GETs `url` following redirects (each checked against the allow-list). The token is sent only
 /// to the first URL's own host, never to the CDN a redirect points at.
 fn open(agent: &ureq::Agent, url: &str, token: Option<&str>, head: bool, ctl: &JobControl) -> Result<(String, ureq::http::Response<ureq::Body>)> {
+    request(agent, url, token, head, None, ctl)
+}
+
+/// [`open`] for a GET continuing at byte `at` (`Range`, plus `If-Range` with the ETag).
+fn open_range(
+    agent: &ureq::Agent,
+    url: &str,
+    token: Option<&str>,
+    range: Option<(u64, Option<&str>)>,
+    ctl: &JobControl,
+) -> Result<(String, ureq::http::Response<ureq::Body>)> {
+    request(agent, url, token, false, range, ctl)
+}
+
+fn request(
+    agent: &ureq::Agent,
+    url: &str,
+    token: Option<&str>,
+    head: bool,
+    range: Option<(u64, Option<&str>)>,
+    ctl: &JobControl,
+) -> Result<(String, ureq::http::Response<ureq::Body>)> {
     let first = host_of(url);
     let mut url = url.to_owned();
     for _ in 0..8 {
@@ -122,6 +147,12 @@ fn open(agent: &ureq::Agent, url: &str, token: Option<&str>, head: bool, ctl: &J
             let mut req = agent.get(&url);
             if let Some(a) = &auth {
                 req = req.header("Authorization", a);
+            }
+            if let Some((at, etag)) = range {
+                req = req.header("Range", format!("bytes={at}-"));
+                if let Some(e) = etag {
+                    req = req.header("If-Range", e);
+                }
             }
             req.call()
         }
@@ -346,19 +377,202 @@ fn validate_pinned_weights(file: &FileSpec) -> Result<()> {
     crate::restoration::validate_download(&file.name, &file.folder, &file.url, file.bytes, &file.sha256)
 }
 
-struct PartialDownload {
-    path: PathBuf,
-    owned: bool,
+/// How far a partial download got, saved beside it so a download whose process was killed can
+/// continue with a `Range` request instead of starting over.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ResumeState {
+    sha256: String,
+    bytes: u64,
+    done: u64,
+    etag: Option<String>,
 }
-impl Drop for PartialDownload {
+
+/// Bytes between saved progress records (each one syncs the partial file first).
+const CHECKPOINT: u64 = 256 << 20;
+/// Resumes in one call after a dropped connection, each only after the previous attempt
+/// received bytes.
+const MAX_RESUMES: u32 = 5;
+
+/// One writer per download target across windows and apps: an advisory lock on a file beside
+/// the target, removed when the download ends.
+struct TargetLock {
+    path: PathBuf,
+    _file: std::fs::File,
+}
+
+impl TargetLock {
+    fn acquire(path: PathBuf, name: &str) -> Result<Self> {
+        let busy = || anyhow::anyhow!("{name} is already being downloaded by another Local Image window. Wait for it to finish, then try again.");
+        // A holder unlinks the file before unlocking: a lock taken on an unlinked file is stale.
+        for _ in 0..3 {
+            let file = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(&path)?;
+            match file.try_lock() {
+                Ok(()) => {}
+                Err(std::fs::TryLockError::WouldBlock) => return Err(busy()),
+                Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
+            }
+            if same_file(&file, &path) {
+                return Ok(Self { path, _file: file });
+            }
+        }
+        Err(busy())
+    }
+}
+
+impl Drop for TargetLock {
     fn drop(&mut self) {
-        if self.owned
-            && let Err(e) = std::fs::remove_file(&self.path)
+        if let Err(e) = std::fs::remove_file(&self.path)
             && e.kind() != std::io::ErrorKind::NotFound
         {
-            log::warn!("Could not remove download partial {}: {e}", self.path.display());
+            log::warn!("Could not remove download lock {}: {e}", self.path.display());
         }
     }
+}
+
+#[cfg(unix)]
+fn same_file(file: &std::fs::File, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (file.metadata(), std::fs::metadata(path)) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_file(_: &std::fs::File, path: &Path) -> bool {
+    path.exists()
+}
+
+/// Why an attempt stopped short: a dropped connection may be resumed, anything else may not.
+enum Stop {
+    Dropped(anyhow::Error),
+    Fatal(anyhow::Error),
+}
+
+/// The partial file of one download target (`.{name}.local-image.part`, with its
+/// [`ResumeState`] in `….part.json`), held under the target's lock. Dropping it removes both:
+/// only a killed process leaves them behind to be resumed.
+struct Partial {
+    path: PathBuf,
+    state: PathBuf,
+    file: std::fs::File,
+    hasher: Sha256,
+    done: u64,
+    etag: Option<String>,
+    bytes: u64,
+    sha256: String,
+}
+
+impl Drop for Partial {
+    fn drop(&mut self) {
+        for path in [&self.path, &self.state] {
+            if let Err(e) = std::fs::remove_file(path)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                log::warn!("Could not remove download partial {}: {e}", path.display());
+            }
+        }
+    }
+}
+
+impl Partial {
+    /// Opens the partial file, keeping the bytes a saved state for the same content vouches for.
+    fn open(path: PathBuf, bytes: u64, sha256: &str) -> Result<Self> {
+        let state = path.with_extension("part.json");
+        let saved = std::fs::read(&state).ok().and_then(|b| serde_json::from_slice::<ResumeState>(&b).ok());
+        let on_disk = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let resume = saved.filter(|s| s.sha256.eq_ignore_ascii_case(sha256) && s.bytes == bytes && s.done < bytes && s.done <= on_disk);
+        let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path)?;
+        let mut partial = Self { path, state, file, hasher: Sha256::new(), done: 0, etag: None, bytes, sha256: sha256.to_owned() };
+        if let Some(s) = resume {
+            partial.file.set_len(s.done)?;
+            let mut reader = std::io::Read::take(&partial.file, s.done);
+            let mut buf = vec![0u8; 1 << 20];
+            loop {
+                let k = reader.read(&mut buf)?;
+                if k == 0 {
+                    break;
+                }
+                partial.hasher.update(&buf[..k]);
+            }
+            (partial.done, partial.etag) = (s.done, s.etag);
+        }
+        partial.restart_at(partial.done)?;
+        Ok(partial)
+    }
+
+    fn restart_at(&mut self, at: u64) -> Result<()> {
+        use std::io::Seek;
+        if at == 0 {
+            self.hasher = Sha256::new();
+        }
+        self.done = at;
+        self.file.set_len(at)?;
+        self.file.seek(std::io::SeekFrom::Start(at))?;
+        Ok(())
+    }
+
+    fn save_state(&self) -> Result<()> {
+        self.file.sync_data()?;
+        let state = ResumeState { sha256: self.sha256.clone(), bytes: self.bytes, done: self.done, etag: self.etag.clone() };
+        li_fs::atomic_write(&self.state, &serde_json::to_vec(&state)?)?;
+        Ok(())
+    }
+
+    /// One GET, continuing from `done` with `Range` (and `If-Range` for a strong ETag).
+    fn fetch(&mut self, url: &str, token: Option<&str>, ctl: &JobControl, on_bytes: &dyn Fn(u64)) -> Result<(), Stop> {
+        let resume = (self.done > 0).then(|| (self.done, self.etag.clone().filter(|e| !e.starts_with("W/"))));
+        let agent = download_agent(body_timeout(self.bytes - self.done), ctl);
+        let range = resume.as_ref().map(|(at, etag)| (*at, etag.as_deref()));
+        let (_, mut r) = open_range(&agent, url, token, range, ctl).map_err(|e| if e.is::<Cancelled>() { Stop::Fatal(e) } else { Stop::Dropped(e) })?;
+        if r.status().as_u16() == 206 {
+            let start = r.headers().get("content-range").and_then(|v| v.to_str().ok()).and_then(range_start);
+            if start != Some(self.done) {
+                return Err(Stop::Fatal(anyhow::anyhow!("The server resumed the download at the wrong place; it was discarded. Try again.")));
+            }
+        } else if self.done > 0 {
+            self.restart_at(0).map_err(Stop::Fatal)?;
+        }
+        self.etag = r.headers().get("etag").and_then(|v| v.to_str().ok()).map(str::to_owned);
+        let limit = self.bytes - self.done + 1;
+        let mut reader = r.body_mut().with_config().limit(limit).reader();
+        let mut buf = vec![0u8; 1 << 20];
+        let mut checkpoint = self.done + CHECKPOINT;
+        loop {
+            if ctl.is_cancelled() {
+                return Err(Stop::Fatal(anyhow::anyhow!(Cancelled)));
+            }
+            let k = match reader.read(&mut buf) {
+                Ok(k) => k,
+                Err(_) if ctl.is_cancelled() => return Err(Stop::Fatal(anyhow::anyhow!(Cancelled))),
+                Err(e) => return Err(Stop::Dropped(e.into())),
+            };
+            ctl.check().map_err(Stop::Fatal)?;
+            if k == 0 {
+                break;
+            }
+            if self.done + k as u64 > self.bytes {
+                return Err(Stop::Fatal(anyhow::anyhow!("The download is larger than expected; it was discarded.")));
+            }
+            self.hasher.update(&buf[..k]);
+            self.file.write_all(&buf[..k]).map_err(|e| Stop::Fatal(e.into()))?;
+            self.done += k as u64;
+            on_bytes(self.done);
+            if self.done >= checkpoint {
+                self.save_state().map_err(Stop::Fatal)?;
+                checkpoint = self.done + CHECKPOINT;
+            }
+        }
+        if self.done != self.bytes {
+            return Err(Stop::Dropped(anyhow::anyhow!("The download ended early ({} of {}). Try again.", human_bytes(self.done), human_bytes(self.bytes))));
+        }
+        Ok(())
+    }
+}
+
+/// The first byte of a `Content-Range: bytes a-b/total` header.
+fn range_start(header: &str) -> Option<u64> {
+    header.strip_prefix("bytes ")?.split('-').next()?.trim().parse().ok()
 }
 
 /// Downloads one file with size and SHA-256 enforcement.
@@ -366,7 +580,8 @@ pub fn download_file(url: &str, dest: &Path, bytes: u64, sha256: &str, ctl: &Job
     download_file_with(url, dest, bytes, sha256, None, ctl, on_bytes)
 }
 
-/// [`download_file`] with an access token for the first host (Hugging Face, Civitai).
+/// [`download_file`] with an access token for the first host (Hugging Face, Civitai). A dropped
+/// connection is resumed with `Range` requests; the whole file's SHA-256 is still checked.
 pub fn download_file_with(url: &str, dest: &Path, bytes: u64, sha256: &str, token: Option<&str>, ctl: &JobControl, on_bytes: &dyn Fn(u64)) -> Result<()> {
     ctl.check()?;
     if crate::restoration::byo::external_only(url) || dest.file_name().and_then(|s| s.to_str()).is_some_and(crate::restoration::byo::external_only) {
@@ -375,62 +590,52 @@ pub fn download_file_with(url: &str, dest: &Path, bytes: u64, sha256: &str, toke
     if dest.exists() {
         bail!("{} already exists", dest.display());
     }
-    let read_limit = bytes.checked_add(1).context("Download size exceeds the supported range")?;
-    let needed = bytes.checked_add(256 << 20).context("Download size exceeds the supported range")?;
+    bytes.checked_add(1).context("Download size exceeds the supported range")?;
     let dir = dest.parent().context("destination has no folder")?;
     std::fs::create_dir_all(dir)?;
+    let name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    // Declared before the partial: unwind removes the partial before releasing the lock.
+    let _lock = TargetLock::acquire(dir.join(format!(".{name}.local-image.lock")), name)?;
+    if dest.exists() {
+        bail!("{} already exists", dest.display());
+    }
+    let mut partial = Partial::open(dir.join(format!(".{name}.local-image.part")), bytes, sha256)?;
+    let needed = (bytes - partial.done).checked_add(256 << 20).context("Download size exceeds the supported range")?;
     if let Some(free) = free_space(dir)
         && free < needed
     {
         bail!("Not enough disk space in {}: {} needed.", dir.display(), human_bytes(needed));
     }
-    // ureq's body timeout is one budget for the whole body, not per read: give a slow connection (256 KiB/s) time
-    // for the full file instead of cutting every download that takes longer than two minutes.
-    let (_, mut r) = open(&download_agent(body_timeout(bytes), ctl), url, token, false, ctl)?;
-    let part = dir.join(format!(".{}.local-image-{}.part", dest.file_name().and_then(|n| n.to_str()).unwrap_or("file"), uuid::Uuid::new_v4().simple()));
-    // Declared before the output handle: unwind closes the writer before cleanup.
-    let mut partial = PartialDownload { path: part.clone(), owned: false };
-    (|| -> Result<()> {
-        let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(&part)?;
-        partial.owned = true;
-        let mut reader = r.body_mut().with_config().limit(read_limit).reader();
-        let mut h = Sha256::new();
-        let mut buf = vec![0u8; 1 << 20];
-        let mut n = 0u64;
-        loop {
-            if ctl.is_cancelled() {
-                return Err(anyhow::anyhow!(Cancelled));
+    let mut resumes = 0;
+    loop {
+        let before = partial.done;
+        match partial.fetch(url, token, ctl, on_bytes) {
+            Ok(()) => break,
+            Err(Stop::Dropped(e)) => {
+                if partial.done == before || resumes == MAX_RESUMES {
+                    return Err(e);
+                }
+                resumes += 1;
+                log::info!("Download of {name} dropped at {} of {}; resuming: {e:#}", human_bytes(partial.done), human_bytes(bytes));
+                partial.save_state()?;
+                for _ in 0..10 {
+                    ctl.check()?;
+                    std::thread::sleep(Duration::from_millis(100));
+                }
             }
-            let k = reader.read(&mut buf).map_err(|e| if ctl.is_cancelled() { anyhow::anyhow!(Cancelled) } else { anyhow::anyhow!(e) })?;
-            ctl.check()?;
-            if k == 0 {
-                break;
-            }
-            n += k as u64;
-            if n > bytes {
-                bail!("The download is larger than expected; it was discarded.");
-            }
-            h.update(&buf[..k]);
-            out.write_all(&buf[..k])?;
-            on_bytes(n);
+            Err(Stop::Fatal(e)) => return Err(e),
         }
-        drop(reader);
-        ctl.check()?;
-        if n != bytes {
-            bail!("The download ended early ({} of {}). Try again.", human_bytes(n), human_bytes(bytes));
-        }
-        let got = hex::encode(h.finalize());
-        if !got.eq_ignore_ascii_case(sha256) {
-            bail!("The downloaded file's checksum does not match; it was discarded.");
-        }
-        out.sync_all()?;
-        drop(out);
-        // Commit begins at this final cancellation check. A later cancellation
-        // cannot undo an already accepted verified file; no writer is detached.
-        ctl.check()?;
-        std::fs::hard_link(&part, dest).with_context(|| format!("Could not publish {} without replacing an existing file", dest.display()))?;
-        Ok(())
-    })()
+    }
+    let got = hex::encode(std::mem::take(&mut partial.hasher).finalize());
+    if !got.eq_ignore_ascii_case(sha256) {
+        bail!("The downloaded file's checksum does not match; it was discarded.");
+    }
+    partial.file.sync_all()?;
+    // Commit begins at this final cancellation check. A later cancellation
+    // cannot undo an already accepted verified file; no writer is detached.
+    ctl.check()?;
+    std::fs::hard_link(&partial.path, dest).with_context(|| format!("Could not publish {} without replacing an existing file", dest.display()))?;
+    Ok(())
 }
 
 /// Free bytes on the volume holding `dir`, when the platform can tell.

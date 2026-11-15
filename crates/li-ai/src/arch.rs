@@ -567,7 +567,8 @@ fn classify_lora(h: &Header, file_name: &str) -> Detected {
         return match (double, single) {
             (19, _) | (_, 38) => lora("other:flux1", &format!("{why} (FLUX.1, not supported)")),
             (_, 48) => lora(&refined("flux2", file_name), &why),
-            (_, 20) | (_, 24) => lora(&refined("flux2-klein", file_name), &why),
+            (_, 20) => lora(&refined("flux2-klein", file_name), &why).with_variant(Some("4b")),
+            (_, 24) => lora(&refined("flux2-klein", file_name), &why).with_variant(Some("9b")),
             (d, s) if d > 0 && d < 19 && s < 38 => lora(&refined("flux2-klein", file_name), &why),
             _ => Detected::new(FileKind::Lora, None, why),
         };
@@ -577,16 +578,16 @@ fn classify_lora(h: &Header, file_name: &str) -> Detected {
     // Qwen 60 x 3072).
     if let Some(width) = lora_width(h, "transformer_blocks.0.attn.to_q") {
         let blocks = h.block_count("transformer_blocks.");
-        let fam = match (width, blocks) {
-            (4096, b) if b > 8 => Some("other:qwen-image-21"),
-            (4096, _) => Some("flux2-klein"),
-            (3072, b) if b > 19 => Some("qwen-image"),
-            (3072, b) if b <= 5 => Some("flux2-klein"),
-            (6144, b) if b <= 8 => Some("flux2"),
-            _ => None,
+        let (fam, variant) = match (width, blocks) {
+            (4096, b) if b > 8 => (Some("other:qwen-image-21"), None),
+            (4096, _) => (Some("flux2-klein"), Some("9b")),
+            (3072, b) if b > 19 => (Some("qwen-image"), None),
+            (3072, b) if b <= 5 => (Some("flux2-klein"), Some("4b")),
+            (6144, b) if b <= 8 => (Some("flux2"), None),
+            _ => (None, None),
         };
         if let Some(fam) = fam {
-            return lora(fam, &format!("{blocks} transformer blocks x {width}"));
+            return lora(fam, &format!("{blocks} transformer blocks x {width}")).with_variant(variant);
         }
     }
     Detected::new(FileKind::Lora, None, "LoRA of an unknown family")
@@ -759,6 +760,24 @@ mod tests {
         );
         assert_eq!(fam(&flux_lora, "a.safetensors"), (FileKind::Lora, Some("other:flux1".into())));
         assert_eq!(fam(&flux_lora, "flux2_klein_style.safetensors").1.as_deref(), Some("other:flux1"));
+    }
+
+    /// Klein 4B and 9B LoRAs carry their base's size, which decides their licence.
+    #[test]
+    fn klein_loras_carry_their_size() {
+        let size = |tensors: &[(&str, &[u64])]| {
+            let d = classify(&header(tensors, Value::Null), "style.safetensors");
+            assert_eq!((d.kind, d.family.as_deref()), (FileKind::Lora, Some("flux2-klein")));
+            d.variant
+        };
+        let blocks = |single: &'static str| [("diffusion_model.double_blocks.4.img_attn.qkv.lora_A.weight", &[16, 3072][..]), (single, &[16, 3072][..])];
+        assert_eq!(size(&blocks("diffusion_model.single_blocks.19.linear1.lora_A.weight")).as_deref(), Some("4b"));
+        assert_eq!(size(&blocks("diffusion_model.single_blocks.23.linear1.lora_A.weight")).as_deref(), Some("9b"));
+        let attention = |last: &'static str, width: u64| size(&[("transformer_blocks.0.attn.to_q.lora_A.weight", &[16, width]), (last, &[16, width])]);
+        assert_eq!(attention("transformer_blocks.4.attn.to_q.lora_A.weight", 3072).as_deref(), Some("4b"));
+        assert_eq!(attention("transformer_blocks.7.attn.to_q.lora_A.weight", 4096).as_deref(), Some("9b"));
+        // block counts that fit neither size leave it open
+        assert_eq!(size(&blocks("diffusion_model.single_blocks.9.linear1.lora_A.weight")), None);
     }
 
     #[test]

@@ -29,6 +29,7 @@
       "presets": [
         {
           "variant": "fp32",
+          "licence_id": "apache-2.0",
           "label": "FP32 \u00b7 original resolution",
           "files": [
             {
@@ -63,6 +64,7 @@
       "presets": [
         {
           "variant": "fp32",
+          "licence_id": "apache-2.0",
           "label": "FP32 \u00b7 original resolution",
           "files": [
             {
@@ -97,6 +99,7 @@
       "presets": [
         {
           "variant": "fp32",
+          "licence_id": "mit",
           "label": "FP32 \u00b7 original resolution",
           "files": [
             {
@@ -131,6 +134,7 @@
       "presets": [
         {
           "variant": "fp32",
+          "licence_id": "apache-2.0",
           "label": "FP32 \u00b7 original resolution",
           "files": [
             {

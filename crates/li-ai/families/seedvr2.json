@@ -89,7 +89,8 @@
             "SeedVR2PostProcessing",
             "SaveImage",
             "LoadImage"
-          ]
+          ],
+          "licence_id": "apache-2.0"
         }
       ]
     }

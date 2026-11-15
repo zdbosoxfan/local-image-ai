@@ -1,0 +1,121 @@
+{
+  "licences": {
+    "apache-2.0": {
+      "name": "Apache License 2.0",
+      "url": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+      "verdict": "cleared"
+    },
+    "mit": {
+      "name": "MIT License",
+      "url": "https://opensource.org/license/mit",
+      "verdict": "cleared"
+    },
+    "mit-dis5k": {
+      "name": "MIT License",
+      "url": "https://opensource.org/license/mit",
+      "verdict": "cleared",
+      "caveat": "Partly trained on DIS5K, whose terms say non-commercial research; whether that binds MIT weights is unsettled."
+    },
+    "gpl-3.0": {
+      "name": "GNU General Public License v3.0",
+      "url": "https://www.gnu.org/licenses/gpl-3.0.txt",
+      "verdict": "cleared"
+    },
+    "krea-2-community": {
+      "name": "Krea 2 Community License v.1",
+      "url": "https://huggingface.co/krea/Krea-2-Turbo/blob/main/LICENSE.pdf",
+      "verdict": { "cleared_under": { "revenue_usd": 1000000 } }
+    },
+    "flux-kommunity-1.0": {
+      "name": "FLUX Kommunity License v1.0",
+      "url": "https://huggingface.co/black-forest-labs/flux-3-image-klein/blob/main/LICENSE.md",
+      "verdict": { "cleared_under": { "revenue_usd": 5000000 } }
+    },
+    "flux-non-commercial-2.1": {
+      "name": "FLUX Non-Commercial License v2.1",
+      "url": "https://huggingface.co/black-forest-labs/FLUX.2-dev/blob/main/LICENSE.md",
+      "verdict": { "owner_accepted": { "adr": "ADR-2026-11-14 s2(d)" } },
+      "caveat": "Section 2(d) allows commercial use of outputs; sections 1(c) and 4(a) restrict commercial use of the model and its data. Reviewers split on it; the owner accepted the output clause."
+    }
+  },
+  "on_device": {
+    "inspyrenet": "mit-dis5k",
+    "birefnet-lite": "mit-dis5k",
+    "big-lama": "apache-2.0",
+    "sky-mobileseg": "apache-2.0",
+    "depth-anything-v2-small": "apache-2.0",
+    "clip-b32-laion": "mit",
+    "yunet": "mit",
+    "sface": "apache-2.0",
+    "realplksr-2x": "mit",
+    "realplksr-4x": "mit",
+    "bsrgan-2x": "apache-2.0",
+    "bsrgan-4x": "apache-2.0",
+    "rawdenoise-nind": "gpl-3.0",
+    "denoise-nind": "gpl-3.0"
+  },
+  "lora_bases": [
+    { "arch": "krea2", "licence": "krea-2-community" },
+    { "arch": "flux3-klein", "licence": "flux-kommunity-1.0" },
+    { "arch": "flux2", "licence": "flux-non-commercial-2.1" },
+    { "arch": "flux2-klein", "variant": "4b", "licence": "apache-2.0" },
+    { "arch": "flux2-klein", "variant": "9b", "licence": "flux-non-commercial-2.1" },
+    { "arch": "moss-image", "licence": "apache-2.0" },
+    { "arch": "qwen-edit", "licence": "apache-2.0" },
+    { "arch": "ernie", "licence": "apache-2.0" }
+  ],
+  "official": [
+    {
+      "licence": "krea-2-community",
+      "source": "https://huggingface.co/Comfy-Org/Krea-2/tree/588feaf955b08b9ac4723eeb751752ab045dba71 (read 2026-11-14)",
+      "names": [
+        "krea2_raw_bf16.safetensors",
+        "krea2_raw_fp8_scaled.safetensors",
+        "krea2_raw_int8_convrot.safetensors",
+        "krea2_turbo_bf16.safetensors",
+        "krea2_turbo_fp8.safetensors",
+        "krea2_turbo_fp8_scaled.safetensors",
+        "krea2_turbo_int8_convrot.safetensors",
+        "krea2_turbo_mxfp8.safetensors",
+        "krea2_turbo_nvfp4.safetensors",
+        "krea2_style_reference.safetensors"
+      ]
+    },
+    {
+      "licence": "flux-kommunity-1.0",
+      "source": "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/tree/9d36114cf7a2e03a45c28f5cc4987d20ebfdb6c1 (read 2026-11-14)",
+      "names": [
+        "flux3-image-klein-base-bf16.safetensors",
+        "flux3-image-klein-base-int8-convrot.safetensors",
+        "flux3-image-klein-base-nvfp4.safetensors",
+        "flux3-image-klein-bf16.safetensors",
+        "flux3-image-klein-int8-convrot.safetensors",
+        "flux3-image-klein-nvfp4.safetensors"
+      ]
+    },
+    {
+      "licence": "flux-non-commercial-2.1",
+      "source": "https://huggingface.co/Comfy-Org/Flux-2-Dev/tree/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7; https://huggingface.co/black-forest-labs/FLUX.2-klein-9B/tree/92196c8e11f7b6cf2b7493e037d8c5345c559216; https://huggingface.co/black-forest-labs/FLUX.2-klein-9b-nvfp4/tree/e882f64f6aa086fcf8915a7763550e05af10ef13; https://huggingface.co/black-forest-labs/FLUX.2-klein-base-9B/tree/32773329fbe7e81a90ef971740e8ba4b0364ecf3 (read 2026-11-14)",
+      "names": [
+        "flux2_dev_fp8mixed.safetensors",
+        "flux-2-klein-9b.safetensors",
+        "flux-2-klein-9b-nvfp4.safetensors",
+        "flux-2-klein-base-9b.safetensors"
+      ]
+    },
+    {
+      "licence": "apache-2.0",
+      "source": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4b-fp8/tree/5b4408e59397a4a37ccb46afe426d8ed86379441; https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4b-fp8/tree/103db268c10d4d3921101b46057671f9ac460da6; https://huggingface.co/Comfy-Org/MOSS-Image/tree/2929efe3cdd506c0a430bcfca70a9a8d805cc095; https://huggingface.co/Comfy-Org/Qwen-Image-Edit/tree/f68ace85e60b4a02a323e394253731947657b7d2 (read 2026-11-14)",
+      "names": [
+        "flux-2-klein-4b-fp8.safetensors",
+        "flux-2-klein-base-4b-fp8.safetensors",
+        "moss_image_base_bf16.safetensors",
+        "moss_image_base_int8_convrot.safetensors",
+        "moss_image_sft_bf16.safetensors",
+        "moss_image_sft_int8_convrot.safetensors",
+        "qwen_image_edit_bf16.safetensors",
+        "qwen_image_edit_fp8_e4m3fn.safetensors"
+      ]
+    }
+  ]
+}

@@ -281,6 +281,8 @@ pub struct Component {
     /// Where to get it: a pinned file (size and hash known), or `hf:{repo}/{path}` resolved live.
     pub download: Option<FileSpec>,
     pub source: Option<String>,
+    /// The record in `licences.json` covering these files ([`crate::licence`]).
+    pub licence_id: Option<String>,
 }
 
 /// Which loader input reads a file.
@@ -359,6 +361,8 @@ pub struct PresetDef {
     /// Nodes beyond those the family's graphs use (custom nodes, e.g. SeedVR2's).
     pub required_nodes: Vec<String>,
     pub required_choices: Vec<(String, String, String)>,
+    /// The record in `licences.json` covering the preset's files other than encoders and VAEs.
+    pub licence_id: Option<String>,
 }
 
 /// Per-model overrides of the family's defaults.

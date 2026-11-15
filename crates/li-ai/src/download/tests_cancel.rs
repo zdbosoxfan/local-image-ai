@@ -4,33 +4,37 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Instant;
 
-fn server(handler: impl FnOnce(TcpStream, String) + Send + 'static) -> (String, thread::JoinHandle<()>) {
+pub(super) fn server(handler: impl FnOnce(TcpStream, String) + Send + 'static) -> (String, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap().to_string();
     allow_test_host(&address);
     let worker = thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-        stream.set_write_timeout(Some(Duration::from_secs(3))).unwrap();
-        let mut request = Vec::new();
-        while !request.ends_with(b"\r\n\r\n") {
-            let mut byte = [0];
-            if stream.read(&mut byte).unwrap() == 0 {
-                break;
-            }
-            request.push(byte[0]);
-            assert!(request.len() < 16384);
-        }
-        handler(stream, String::from_utf8(request).unwrap());
+        let request = read_head(&mut stream);
+        handler(stream, request);
     });
     (format!("http://{address}/model"), worker)
 }
-fn directory() -> PathBuf {
+pub(super) fn read_head(stream: &mut TcpStream) -> String {
+    stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    stream.set_write_timeout(Some(Duration::from_secs(3))).unwrap();
+    let mut request = Vec::new();
+    while !request.ends_with(b"\r\n\r\n") {
+        let mut byte = [0];
+        if stream.read(&mut byte).unwrap() == 0 {
+            break;
+        }
+        request.push(byte[0]);
+        assert!(request.len() < 16384);
+    }
+    String::from_utf8(request).unwrap()
+}
+pub(super) fn directory() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("li-cancel-dl-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
-fn sha(bytes: &[u8]) -> String {
+pub(super) fn sha(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 

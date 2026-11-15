@@ -377,14 +377,17 @@ pub fn parse_hf_tree(v: &Value) -> BTreeMap<String, (u64, String)> {
         .collect()
 }
 
+/// Whether a Civitai author lets outputs be sold: `allowCommercialUse` contains `Image` ("Sell
+/// images they generate"). `Rent`, `RentCivit`, `Sell` and `SellMerge` permit running or selling
+/// the model itself, not its outputs. The value is a list or a Postgres array literal
+/// (`"{Image,RentCivit}"`).
 fn commercial(item: &Value) -> Option<bool> {
-    let v = item.get("allowCommercialUse")?;
-    let list: Vec<&str> = match v {
+    let list: Vec<&str> = match item.get("allowCommercialUse")? {
         Value::Array(a) => a.iter().filter_map(Value::as_str).collect(),
-        Value::String(s) => vec![s.as_str()],
+        Value::String(s) => s.trim_matches(['{', '}']).split(',').map(str::trim).collect(),
         _ => return None,
     };
-    Some(list.iter().any(|x| *x != "None"))
+    Some(list.contains(&"Image"))
 }
 
 /// `GET {civitai}/api/v1/models?…`.

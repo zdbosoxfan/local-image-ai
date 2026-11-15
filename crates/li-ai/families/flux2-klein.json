@@ -76,7 +76,8 @@
       "stems": [
         "qwen_3_4b"
       ],
-      "patterns": []
+      "patterns": [],
+      "licence_id": "apache-2.0"
     },
     {
       "role": "vae",
@@ -86,7 +87,8 @@
       "stems": [
         "flux2-vae"
       ],
-      "patterns": []
+      "patterns": [],
+      "licence_id": "apache-2.0"
     }
   ],
   "vram_gb": 16,
@@ -147,7 +149,8 @@
             "sha256": "abad16806e0cbabc54e0325d6565847443fe396d5f0be38bb3cd3fe75a1201d6",
             "url": "https://huggingface.co/Comfy-Org/flux2-klein-9B/resolve/3f62d9d8ae1fec33c6e91453d5c712855b096b55/split_files/text_encoders/qwen_3_8b_fp8mixed.safetensors",
             "compatible": []
-          }
+          },
+          "licence_id": "apache-2.0"
         }
       ]
     }
@@ -205,7 +208,8 @@
                 ]
               ]
             }
-          ]
+          ],
+          "licence_id": "apache-2.0"
         }
       ]
     },
@@ -261,7 +265,8 @@
                 ]
               ]
             }
-          ]
+          ],
+          "licence_id": "flux-non-commercial-2.1"
         }
       ]
     },
@@ -346,7 +351,8 @@
               "url": "https://huggingface.co/fal/flux-2-klein-4B-object-remove-lora/resolve/0e3f58790356bf1319b263fc56b333c294b42ff7/kDEkt5q7tDLKOpQJIVMPx_pytorch_lora_weights_comfy_converted.safetensors",
               "compatible": []
             }
-          ]
+          ],
+          "licence_id": "apache-2.0"
         }
       ]
     }

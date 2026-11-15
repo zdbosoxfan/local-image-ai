@@ -35,14 +35,16 @@
       "bytes": 4858559240,
       "sha256": "32de113cbf8282b02cbff0794b637b9d6676da09314a1db5a30bcea9bf4ee01c",
       "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/1171f4dc7e325bf3734586942e737872506c73e1/text_encoders/qwen3vl_4b_int8_convrot.safetensors",
-      "repo": "Comfy-Org/Krea-2"
+      "repo": "Comfy-Org/Krea-2",
+      "licence_id": "apache-2.0"
     },
     {
       "name": "flux2-vae.safetensors",
       "bytes": 336211292,
       "sha256": "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3",
       "url": "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/24147db865fcdc207270f844777587223fed8d6e/vae/flux2-vae.safetensors",
-      "repo": "Comfy-Org/MOSS-Image"
+      "repo": "Comfy-Org/MOSS-Image",
+      "licence_id": "apache-2.0"
     }
   ],
   "quant": [
