@@ -59,7 +59,8 @@ pub(super) fn menus(ui: &mut egui::Ui, state: &AppState, compare: &mut Compare, 
         SaveMode::Overwrite => ("Ctrl+Shift+S", "Ctrl+S"),
     };
     let mut item = |ui: &mut egui::Ui, label: &str, keys: &str, enabled: bool, then: Action| {
-        if ui.add_enabled(enabled, egui::Button::new(label).shortcut_text(keys)).clicked() {
+        let button = if keys.is_empty() { egui::Button::new(label) } else { egui::Button::new(label).shortcut_text(keys) };
+        if ui.add_enabled(enabled, button).clicked() {
             *action = Some(then);
         }
     };
@@ -80,5 +81,7 @@ pub(super) fn menus(ui: &mut egui::Ui, state: &AppState, compare: &mut Compare, 
         for mode in Compare::ALL {
             ui.radio_value(compare, mode, mode.label());
         }
+        ui.separator();
+        item(ui, tl!("Models..."), "", true, Action::Models);
     });
 }

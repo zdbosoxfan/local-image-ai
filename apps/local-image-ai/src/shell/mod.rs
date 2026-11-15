@@ -61,6 +61,8 @@ enum Action {
     /// A fraction of actual pixels.
     ZoomTo(f32),
     ZoomBy(f32),
+    /// The model library on the active job.
+    Models,
 }
 
 pub fn show(ui: &mut egui::Ui, app: &mut App) {
@@ -177,6 +179,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     match action {
         None => {}
         Some(Action::Open) => app.shell.menu.ask_open(&ctx),
+        Some(Action::Models) => app.state.models.open(app.state.job),
         Some(Action::Save(mode)) => {
             if let Err(error) = app.save(mode) {
                 report(&mut app.state, tl!("Save"), error);
