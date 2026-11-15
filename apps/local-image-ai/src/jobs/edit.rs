@@ -56,15 +56,7 @@ impl Job for Edit {
             }
         });
         if let Some(model) = current {
-            let verdict = client_use(model);
-            let tokens = li_ui_kit::theme::Tokens::get(ui.ctx());
-            // Anything short of a plain clearance stands out. Warning, not danger: WhiteSur's
-            // danger is under 4.5:1 as text on the chrome.
-            let colour = match verdict {
-                ClientUse::Cleared | ClientUse::OwnerAccepted { .. } => tokens.text_dim,
-                ClientUse::ClearedUnder { .. } | ClientUse::Unreviewed | ClientUse::Barred => tokens.warning,
-            };
-            ui.label(egui::RichText::new(licence_text(&verdict)).color(colour));
+            li_ai_ui::library::licence_chip(ui, &client_use(model));
         }
         let idle = state.running.is_none();
         if ui.add_enabled_ui(idle, |ui| widgets::primary_button(ui, li_i18n::tl!("Apply edit"), 0.0)).inner.clicked() {
@@ -200,25 +192,6 @@ fn models() -> Vec<ModelId> {
 
 /// A run is as open as its strictest file.
 fn client_use(model: ModelId) -> ClientUse {
-    let Some(preset) = catalog::preset(model, catalog::default_variant(model)) else { return ClientUse::Unreviewed };
-    let strictness = |verdict: &ClientUse| match verdict {
-        ClientUse::Cleared => (0, 0),
-        ClientUse::ClearedUnder { revenue_usd } => (1, u64::MAX - revenue_usd),
-        ClientUse::OwnerAccepted { .. } => (2, 0),
-        ClientUse::Unreviewed => (3, 0),
-        ClientUse::Barred => (4, 0),
-    };
-    preset.files.iter().map(|file| licence::client_use(file, None)).max_by_key(strictness).unwrap_or(ClientUse::Unreviewed)
-}
-
-fn licence_text(verdict: &ClientUse) -> String {
-    match verdict {
-        ClientUse::Cleared => li_i18n::tl!("Licence: cleared for client work").to_owned(),
-        ClientUse::ClearedUnder { revenue_usd } => {
-            let millions = (revenue_usd / 1_000_000).to_string();
-            li_i18n::fmt(li_i18n::tl!("Licence: cleared under US${millions}M revenue"), &[("millions", &millions)])
-        }
-        ClientUse::OwnerAccepted { .. } => li_i18n::tl!("Licence: owner-accepted").to_owned(),
-        ClientUse::Unreviewed | ClientUse::Barred => li_i18n::tl!("Not cleared for client work").to_owned(),
-    }
+    let files = catalog::preset(model, catalog::default_variant(model)).map(|p| p.files.as_slice()).unwrap_or_default();
+    licence::strictest(files.iter().map(|file| licence::client_use(file, None)))
 }

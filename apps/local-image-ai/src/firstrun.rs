@@ -80,9 +80,9 @@ fn task_text(kind: JobKind) -> (&'static str, &'static str) {
 /// The status line: (dot, state, detail).
 fn task_status(kind: JobKind, comfy_up: bool, t: &Tokens) -> (Color32, &'static str, &'static str) {
     match kind {
-        JobKind::Remove => (t.accent, tl!("Ready"), tl!("- Quick Heal and LaMa on CPU")),
-        JobKind::Cutout => (t.accent, tl!("Ready"), tl!("- runs without ComfyUI")),
-        _ if comfy_up => (t.accent, tl!("ComfyUI ready"), tl!("- pick it to check its files")),
+        JobKind::Remove => (t.success, tl!("Ready"), tl!("- Quick Heal and LaMa on CPU")),
+        JobKind::Cutout => (t.success, tl!("Ready"), tl!("- runs without ComfyUI")),
+        _ if comfy_up => (t.success, tl!("ComfyUI ready"), tl!("- pick it to check its files")),
         _ => (t.warning, tl!("Needs ComfyUI"), tl!("- see Engine")),
     }
 }
@@ -121,7 +121,7 @@ fn engine_panel(ui: &mut egui::Ui, state: &mut AppState) {
     ui.separator();
     ui.label(RichText::new("ComfyUI").font(fonts::semibold(13.0)));
     let (dot, label, detail) = match engine {
-        Engine::Ready | Engine::Busy | Engine::BusyElsewhere => (Some(t.accent), tl!("ComfyUI ready"), host.clone()),
+        Engine::Ready | Engine::Busy | Engine::BusyElsewhere => (Some(t.success), tl!("ComfyUI ready"), host.clone()),
         Engine::Starting => (Some(t.warning), tl!("Starting ComfyUI"), host.clone()),
         Engine::Unreachable => (Some(t.danger), tl!("ComfyUI stopped answering"), host.clone()),
         Engine::Off => (None, tl!("ComfyUI is off"), li_i18n::fmt(tl!("nothing answered at {host}"), &[("host", &host)])),

@@ -161,7 +161,7 @@ fn revenue(usd: u64) -> String {
 /// The licence line a model carries everywhere: its words, its dot's colour and what it means.
 fn licence_line(v: &ClientUse, t: &Tokens) -> (String, egui::Color32, &'static str) {
     match v {
-        ClientUse::Cleared => (tl!("Licence: cleared for client work").into(), t.library.pick, tl!("Outputs may go to paying clients")),
+        ClientUse::Cleared => (tl!("Licence: cleared for client work").into(), t.success, tl!("Outputs may go to paying clients")),
         ClientUse::ClearedUnder { revenue_usd } => (
             li_i18n::fmt(tl!("Licence: cleared under {revenue} revenue"), &[("revenue", &revenue(*revenue_usd))]),
             t.warning,

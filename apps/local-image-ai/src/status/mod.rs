@@ -137,8 +137,8 @@ pub fn bar(ui: &mut egui::Ui, state: &mut AppState) {
                 _ if state.status.probe.is_none() => (tl!("Checking ComfyUI"), t.text_faint, true),
                 Engine::Off => (tl!("ComfyUI off"), t.text_faint, true),
                 Engine::Starting => (tl!("ComfyUI starting"), t.warning, false),
-                Engine::Ready => (tl!("ComfyUI ready"), t.accent, false),
-                Engine::Busy => (tl!("ComfyUI busy"), t.accent, false),
+                Engine::Ready => (tl!("ComfyUI ready"), t.success, false),
+                Engine::Busy => (tl!("ComfyUI busy"), t.success, false),
                 Engine::BusyElsewhere => (tl!("ComfyUI busy with another app"), t.warning, false),
                 Engine::Unreachable => (tl!("ComfyUI unreachable"), t.danger, false),
             };

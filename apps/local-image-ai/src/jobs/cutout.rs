@@ -186,18 +186,8 @@ impl Job for Cutout {
     }
 }
 
-/// Whether the model's results may go into paid client work, from `li_ai::licence`.
+/// Whether the model's results may go into paid client work: the strictest of its files.
 fn licence(ui: &mut egui::Ui, spec: &li_seg::ModelSpec) {
-    use li_ai::licence::ClientUse;
-    let verdict = li_ai::catalog::on_device_files(spec.id)
-        .and_then(|files| files.installed.first())
-        .map_or(ClientUse::Unreviewed, |file| li_ai::licence::client_use(file, None));
-    let text = match verdict {
-        ClientUse::Cleared => tl!("Licence: cleared for client work").to_owned(),
-        ClientUse::ClearedUnder { revenue_usd } => format!("{} ${revenue_usd}", tl!("Licence: client work while yearly revenue stays under")),
-        ClientUse::OwnerAccepted { .. } => tl!("Licence: accepted for client work").to_owned(),
-        ClientUse::Unreviewed => tl!("Licence: not reviewed for client work").to_owned(),
-        ClientUse::Barred => tl!("Licence: not for client work").to_owned(),
-    };
-    ui.label(egui::RichText::new(text).color(Tokens::get(ui.ctx()).text_faint).size(11.0));
+    let files = li_ai::catalog::on_device_files(spec.id).map(|f| f.installed.as_slice()).unwrap_or_default();
+    li_ai_ui::library::licence_chip(ui, &li_ai::licence::strictest(files.iter().map(|file| li_ai::licence::client_use(file, None))));
 }

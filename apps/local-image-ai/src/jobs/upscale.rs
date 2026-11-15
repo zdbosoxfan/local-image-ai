@@ -85,8 +85,7 @@ impl Job for Upscale {
             }
         }
         ui.separator();
-        let (text, cleared) = licence_label(&self.model().1);
-        ui.label(egui::RichText::new(text).color(if cleared { t.text_dim } else { t.warning }));
+        li_ai_ui::library::licence_chip(ui, &self.model().1);
         let blocked = self.blocked(state);
         let enabled = state.doc().is_some() && blocked.is_none();
         let button = ui.add_enabled_ui(enabled, |ui| primary_button(ui, tl!("Upscale"), 0.0)).inner;
@@ -170,8 +169,7 @@ fn choice(method: Method, factor: u32, models_dir: &Path) -> Choice {
     }
 }
 
-/// The run's client-work verdict from its weights. Files that disagree show as not cleared unless
-/// one is barred: li-ai does not export its strictest-of ordering.
+/// The run's client-work verdict from its weights.
 fn verdict(choice: &Choice) -> ClientUse {
     let file = |role, name: &str| FileSpec { role, name: name.to_owned(), ..FileSpec::default() };
     let files = match choice {
@@ -179,26 +177,7 @@ fn verdict(choice: &Choice) -> ClientUse {
         Choice::Seed { unet, vae } => vec![file(Role::Unet, unet), file(Role::Vae, vae)],
         Choice::Custom { .. } => Vec::new(),
     };
-    let verdicts: Vec<ClientUse> = files.iter().map(|f| li_ai::licence::client_use(f, None)).collect();
-    match verdicts.as_slice() {
-        [] => ClientUse::Unreviewed,
-        all if all.contains(&ClientUse::Barred) => ClientUse::Barred,
-        [first, rest @ ..] if rest.iter().all(|v| v == first) => first.clone(),
-        _ => ClientUse::Unreviewed,
-    }
-}
-
-/// The chip text, and whether it clears client work in some form.
-fn licence_label(verdict: &ClientUse) -> (String, bool) {
-    match verdict {
-        ClientUse::Cleared => (tl!("Licence: cleared for client work").to_owned(), true),
-        ClientUse::ClearedUnder { revenue_usd } => {
-            (li_i18n::fmt(tl!("Licence: cleared under US${amount}M revenue"), &[("amount", &(revenue_usd / 1_000_000).to_string())]), true)
-        }
-        ClientUse::OwnerAccepted { .. } => (tl!("Licence: owner-accepted").to_owned(), true),
-        ClientUse::Barred => (tl!("Licence: not for client work").to_owned(), false),
-        ClientUse::Unreviewed => (tl!("Not cleared for client work").to_owned(), false),
-    }
+    li_ai::licence::strictest(files.iter().map(|f| li_ai::licence::client_use(f, None)))
 }
 
 fn size(width: u32, height: u32) -> String {
@@ -234,6 +213,12 @@ fn upscale(ai: &Ai, source: &Image, method: Method, choice: &Choice, plan: &Plan
 mod tests {
     use super::*;
     use photocraft_codecs::SampleType;
+
+    #[test]
+    fn a_run_is_as_open_as_its_strictest_file() {
+        let mixed = Choice::Seed { unet: "flux-2-klein-4b-fp8.safetensors".into(), vae: "krea2_raw_bf16.safetensors".into() };
+        assert_eq!(verdict(&mixed), ClientUse::ClearedUnder { revenue_usd: 1_000_000 });
+    }
 
     #[test]
     fn faithful_through_comfy_keeps_bit_depth_channels_profile_and_metadata() {

@@ -480,7 +480,7 @@ impl Generate {
                 }
             });
         });
-        picker::licence_chip(ui, &picker::verdict(*model));
+        li_ai_ui::library::licence_chip(ui, &picker::verdict(*model));
         *model != before
     }
 
@@ -529,7 +529,7 @@ impl Generate {
                 }
             });
             if let Some(file) = installed.iter().find(|l| l.name == lora.name) {
-                picker::licence_chip(ui, &picker::lora_verdict(file));
+                li_ai_ui::library::licence_chip(ui, &picker::lora_verdict(file));
             }
         }
         if let Some(i) = remove {

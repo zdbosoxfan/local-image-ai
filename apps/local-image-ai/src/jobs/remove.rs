@@ -8,12 +8,11 @@ mod repair;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use egui::{Align, Key, Layout, Modifiers, RichText};
+use egui::{Align, Key, Layout, Modifiers};
 use li_ai::licence::{self, ClientUse};
 use li_ai::{ModelId, RemoveEngine};
 use li_ai_doc::{JobKind as DocJob, LayerId};
 use li_i18n::tl;
-use li_ui_kit::theme::Tokens;
 use li_ui_kit::widgets::{self, Profile, SelectionStyle};
 use serde_json::json;
 
@@ -85,30 +84,7 @@ impl Model {
             Model::Lama => lama.iter().collect(),
             Model::Auto => klein.iter().chain(lama).collect(),
         };
-        files.into_iter().map(|f| licence::client_use(f, None)).max_by_key(strictness).unwrap_or(ClientUse::Unreviewed)
-    }
-}
-
-/// li-ai's own order, which it keeps private: a lower revenue threshold is stricter.
-fn strictness(verdict: &ClientUse) -> (u8, u64) {
-    match verdict {
-        ClientUse::Cleared => (0, 0),
-        ClientUse::ClearedUnder { revenue_usd } => (1, u64::MAX - revenue_usd),
-        ClientUse::OwnerAccepted { .. } => (2, 0),
-        ClientUse::Unreviewed => (3, 0),
-        ClientUse::Barred => (4, 0),
-    }
-}
-
-fn licence_line(verdict: &ClientUse) -> String {
-    match verdict {
-        ClientUse::Cleared => tl!("Licence: cleared for client work").to_owned(),
-        ClientUse::ClearedUnder { revenue_usd } => {
-            li_i18n::fmt(tl!("Licence: client work while yearly revenue is under US${amount}"), &[("amount", &revenue_usd.to_string())])
-        }
-        ClientUse::OwnerAccepted { .. } => tl!("Licence: owner-accepted for client work").to_owned(),
-        ClientUse::Unreviewed => tl!("Licence: not reviewed for client work").to_owned(),
-        ClientUse::Barred => tl!("Licence: not for client work").to_owned(),
+        licence::strictest(files.into_iter().map(|f| licence::client_use(f, None)))
     }
 }
 
@@ -163,10 +139,7 @@ impl Job for Remove {
                             ui.selectable_value(&mut self.model, model, model.label());
                         }
                     });
-                    let verdict = self.model.client_use();
-                    let t = Tokens::get(ui.ctx());
-                    let colour = if verdict == ClientUse::Cleared { t.text_dim } else { t.warning };
-                    ui.label(RichText::new(licence_line(&verdict)).small().color(colour));
+                    li_ai_ui::library::licence_chip(ui, &self.model.client_use());
                 });
             }
         });

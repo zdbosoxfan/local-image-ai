@@ -120,7 +120,13 @@ pub fn licences(file: &FileSpec, detected: Option<&Identity>) -> Vec<&'static Li
 
 /// The verdict for `file`: its strictest licence record, or [`ClientUse::Unreviewed`].
 pub fn client_use(file: &FileSpec, detected: Option<&Identity>) -> ClientUse {
-    licences(file, detected).into_iter().map(|l| &l.verdict).max_by_key(|v| v.strictness()).cloned().unwrap_or(ClientUse::Unreviewed)
+    strictest(licences(file, detected).into_iter().map(|l| l.verdict.clone()))
+}
+
+/// The strictest of `verdicts`, as a run is as open as its strictest file;
+/// [`ClientUse::Unreviewed`] when there are none.
+pub fn strictest(verdicts: impl IntoIterator<Item = ClientUse>) -> ClientUse {
+    verdicts.into_iter().max_by_key(ClientUse::strictness).unwrap_or(ClientUse::Unreviewed)
 }
 
 /// A base of unknown size matches every size, so the strictest applies. A bare substring guess
