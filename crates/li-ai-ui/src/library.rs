@@ -604,7 +604,6 @@ impl Library {
     }
 }
 
-/// The row of column titles above the groups, at the widths each row's columns take.
 /// Where the licence, disk and VRAM columns start, measured from the list's right edge so the
 /// titles and every row put them at the same x.
 fn column_x(ui: &egui::Ui) -> [f32; 3] {
@@ -618,6 +617,7 @@ fn skip_to(ui: &mut egui::Ui, x: f32) {
     ui.add_space((x - ui.cursor().left()).max(0.0));
 }
 
+/// The row of column titles above the groups, at the widths each row's columns take.
 fn column_titles(ui: &mut egui::Ui, t: &Tokens) {
     let title = |s: &str| RichText::new(s).size(11.0).strong().color(t.text_dim);
     let [licence_x, disk_x, vram_x] = column_x(ui);
