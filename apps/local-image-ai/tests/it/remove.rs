@@ -73,6 +73,7 @@ fn object_after(h: &Harness<'static, App>) -> Vec<[u16; 3]> {
 #[test]
 fn quick_heal_fills_exactly_the_selection_and_try_again_adds_a_candidate() {
     let mut h = harness();
+    assert!(h.query_by_label("Not an edit until Remove").is_some(), "a painted mask shows as the Selection row");
     h.get_by_label("Quick Heal").click();
     h.run_steps(1);
     h.key_press(egui::Key::Enter);
@@ -82,6 +83,7 @@ fn quick_heal_fills_exactly_the_selection_and_try_again_adds_a_candidate() {
     assert_eq!((layers.len(), layers[0].kind), (1, JobKind::QuickHeal));
     assert!(object_after(&h).iter().all(|&[r, g, _]| r < 45_000 && g > 25_000), "the red object is still there");
     assert!(h.state().state.doc().unwrap().doc.working_mask().data.iter().all(|&v| v == 0), "the run takes the selection with it");
+    assert!(h.query_by_label("Not an edit until Remove").is_none(), "the Selection row goes with the selection");
 
     h.get_by_label("Try again").click();
     wait_for_job(&mut h);
@@ -95,12 +97,19 @@ fn quick_heal_fills_exactly_the_selection_and_try_again_adds_a_candidate() {
 
 #[test]
 fn ai_remove_runs_klein_through_comfyui_on_exactly_the_selection() {
+    /// Resets the process-wide override even when the test panics, so other tests see no mock.
+    struct Override;
+    impl Drop for Override {
+        fn drop(&mut self) {
+            li_ai::set_service_override(None);
+        }
+    }
     let server = MockComfy::start().unwrap();
     li_ai::set_service_override(Some(server.host().into()));
+    let _override = Override;
     let mut h = harness();
     h.key_press(egui::Key::Enter);
     wait_for_job(&mut h);
-    li_ai::set_service_override(None);
 
     assert!(!server.prompts().is_empty(), "the removal went to ComfyUI");
     let layer = &h.state().state.doc().unwrap().doc.layers()[0];

@@ -30,9 +30,23 @@ pub fn show(ui: &mut Ui, doc: &mut Document, retryable: &[JobKind], busy: bool) 
             card(ui, &t, layer, index + 1, retryable.contains(&layer.kind) && !busy, &mut actions);
         });
     }
+    if doc.working_mask().data.iter().any(|&v| v != 0) {
+        egui::Frame::new().stroke(Stroke::new(1.0, t.card_border)).corner_radius(t.radius).inner_margin(10).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(tl!("Selection"));
+            ui.label(RichText::new(tl!("Not an edit until Remove")).small().color(t.text_dim));
+        });
+    }
     egui::Frame::new().inner_margin(10).show(ui, |ui| {
-        ui.label(tl!("Original"));
-        ui.label(RichText::new(tl!("Protected - never changed")).small().color(t.text_dim));
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(tl!("Original"));
+                ui.label(RichText::new(tl!("Protected - never changed")).small().color(t.text_dim));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add(li_ui_kit::icons::image("lock", 14.0, t.text_dim));
+            });
+        });
     });
     ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
         ui.label(RichText::new(tl!("Original pixels kept outside the mask")).small().color(t.text_dim));
@@ -89,7 +103,8 @@ fn card(ui: &mut Ui, t: &Tokens, layer: &Layer, number: usize, can_retry: bool, 
     opacity(ui, layer, actions);
 }
 
-/// The slider previews in place while dragged and becomes one undo step when let go.
+/// The document, and so the canvas, takes the new opacity only when the slider is let go, as one
+/// undo step; while dragging, only the slider shows the value.
 fn opacity(ui: &mut Ui, layer: &Layer, actions: &mut Vec<Action>) {
     let key = ui.id().with(("opacity", layer.id));
     let mut percent = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(layer.opacity * 100.0);

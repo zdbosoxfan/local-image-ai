@@ -136,10 +136,17 @@ impl Job for Remove {
         widgets::separator(ui, Profile::Editor, Some(22.0));
         state.tools.active_mut().options(ui);
         let painted = state.doc().is_some_and(|open| open.doc.working_mask().data.iter().any(|&v| v != 0));
+        let removed_before = state.doc().is_some_and(|open| !open.doc.layers().is_empty());
         let can_run = painted && state.running.is_none();
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let run = ui.add_enabled_ui(can_run, |ui| widgets::primary_button(ui, tl!("Remove"), 0.0)).inner;
-            let reason = if painted { tl!("Wait for the running job to finish") } else { tl!("Paint over what to remove first") };
+            let reason = if painted {
+                tl!("Wait for the running job to finish")
+            } else if removed_before {
+                tl!("Paint a new mask to remove again")
+            } else {
+                tl!("Paint over what to remove first")
+            };
             if widgets::disabled_reason_tooltip(run, reason).clicked() {
                 state.run_requested = true;
             }
