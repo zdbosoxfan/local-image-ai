@@ -228,26 +228,40 @@ pub fn poisson_blend_frame(original: &RgbFrame, generated: &RgbFrame, mask: &Gra
     if b.width() < 4 || b.height() < 4 {
         return RgbFrame::from_fn(original.width, original.height, |x, y| if inside(x as u32, y as u32) { generated.get(x, y) } else { original.get(x, y) });
     }
-    // Work in the bbox grown by one pixel (the Dirichlet boundary ring).
-    let r = b.expand(1, w, h);
+    // Work in the bbox grown by the 3 px ring the boundary values are taken from.
+    let r = b.expand(3, w, h);
     let (rw, rh) = (r.width() as usize, r.height() as usize);
     let n = rw * rh;
-    let mut unknown = vec![false; n];
+    // Selected pixels on the document edge stay unknown too: the solver treats the edge as
+    // Neumann, so the removed object's own pixels there never become boundary values.
+    let unknown: Vec<bool> = (0..n).map(|i| inside(r.x0 + (i % rw) as u32, r.y0 + (i / rw) as u32)).collect();
     // Boundary values: original − generated outside the selection.
-    let mut boundary = vec![[0f32; 3]; n];
-    for y in 0..rh {
-        for x in 0..rw {
-            let (gx, gy) = (r.x0 + x as u32, r.y0 + y as u32);
-            let i = y * rw + x;
-            // Selected pixels on the document edge stay unknown: the solver treats the edge as
-            // Neumann, so the removed object's own pixels there never become boundary values.
-            if inside(gx, gy) {
-                unknown[i] = true;
-            } else {
-                let o = original.get(gx as usize, gy as usize);
-                let g = generated.get(gx as usize, gy as usize);
-                boundary[i] = [o[0] - g[0], o[1] - g[1], o[2] - g[2]];
+    let raw: Vec<[f32; 3]> = (0..n)
+        .map(|i| {
+            let (gx, gy) = (r.x0 as usize + i % rw, r.y0 as usize + i / rw);
+            let (o, g) = (original.get(gx, gy), generated.get(gx, gy));
+            [o[0] - g[0], o[1] - g[1], o[2] - g[2]]
+        })
+        .collect();
+    // A single dark speck or antialiased edge pixel next to the selection would tint the whole
+    // fill, so each boundary pixel takes the median over the 1-3 px ring in its 5x5 neighbourhood.
+    let dist = distance_to(&unknown, rw, rh, 4);
+    let mut boundary = raw.clone();
+    let mut window: [Vec<f32>; 3] = Default::default();
+    for i in (0..n).filter(|&i| dist[i] == 1) {
+        let (x, y) = (i % rw, i / rw);
+        window.iter_mut().for_each(Vec::clear);
+        for yy in y.saturating_sub(2)..(y + 3).min(rh) {
+            for xx in x.saturating_sub(2)..(x + 3).min(rw) {
+                let j = yy * rw + xx;
+                if (1..=3).contains(&dist[j]) {
+                    (0..3).for_each(|k| window[k].push(raw[j][k]));
+                }
             }
+        }
+        for k in 0..3 {
+            let mid = window[k].len() / 2;
+            boundary[i][k] = *window[k].select_nth_unstable_by(mid, f32::total_cmp).1;
         }
     }
     let field = solve_membrane(rw, rh, &unknown, &boundary);
@@ -260,8 +274,7 @@ pub fn poisson_blend_frame(original: &RgbFrame, generated: &RgbFrame, mask: &Gra
                 continue;
             }
             let g = generated.get(gx, gy);
-            let c = if unknown[i] { field[i] } else { boundary[i] };
-            out.set(gx, gy, [0, 1, 2].map(|k| (g[k] + c[k]).clamp(0.0, 1.0)));
+            out.set(gx, gy, [0, 1, 2].map(|k| (g[k] + field[i][k]).clamp(0.0, 1.0)));
         }
     }
     out
@@ -773,6 +786,18 @@ mod poisson_tests {
         let mask = GrayImage::from_fn(w as u32, h as u32, |x, y| Luma([if x < 70 && (44..116).contains(&y) { 255 } else { 0 }]));
         let (mean, max) = error_inside(&poisson_blend_frame(&original, &generated, &mask), &background, &mask);
         assert!(mean < 0.3 && max < 1.5, "edge selection pulls the object in: mean {mean:.2}, max {max:.2} levels");
+    }
+
+    #[test]
+    fn poisson_dark_speck_on_the_boundary_does_not_tint_the_fill() {
+        let (w, h) = (160usize, 120usize);
+        let background = textured(w, h);
+        // A two-pixel dark speck (a leaf, a stone) right against the selection's left edge.
+        let original = RgbFrame::from_fn(w, h, |x, y| if (38..40).contains(&x) && y == 60 { [0.05; 3] } else { background.get(x, y) });
+        let generated = background.map(|p| p.map(|v| v + 0.04));
+        let mask = GrayImage::from_fn(w as u32, h as u32, |x, y| Luma([if (40..120).contains(&x) && (30..90).contains(&y) { 255 } else { 0 }]));
+        let (mean, max) = error_inside(&poisson_blend_frame(&original, &generated, &mask), &background, &mask);
+        assert!(mean < 0.3 && max < 2.0, "speck tints the fill: mean {mean:.2}, max {max:.2} levels");
     }
 
     #[test]
