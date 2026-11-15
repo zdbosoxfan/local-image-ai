@@ -337,7 +337,7 @@ impl Generate {
         }
     }
 
-    /// The prompt, shown under the image and in the inspector.
+    /// The prompt, under the panes.
     fn prompt(&mut self, ui: &mut egui::Ui) {
         let label = ui.label(RichText::new(tl!("Prompt")).color(Tokens::get(ui.ctx()).text_dim));
         let edit = egui::TextEdit::multiline(&mut self.prompt).desired_rows(3).desired_width(f32::INFINITY).hint_text(tl!("Describe the image"));
@@ -363,6 +363,10 @@ impl Generate {
     /// The Draft and Refined panes over the prompt, drawn in place of the canvas.
     pub fn workspace(&mut self, ui: &mut egui::Ui, state: &mut AppState) {
         self.collect();
+        egui::Frame::new().inner_margin(12.0).show(ui, |ui| self.workspace_inside(ui, state));
+    }
+
+    fn workspace_inside(&mut self, ui: &mut egui::Ui, state: &mut AppState) {
         ui.horizontal(|ui| {
             let modes = [Compare::TwoPane, Compare::Draft, Compare::Refined];
             let items = [(tl!("Two-pane"), ""), (tl!("Draft"), ""), (tl!("Refined"), "")];
@@ -371,15 +375,16 @@ impl Generate {
             }
         });
         // Leaves room for the prompt and the facts row under the panes.
-        let height = (ui.available_height() - 150.0).max(120.0);
+        let height = (ui.available_height() - 170.0).max(120.0);
         match self.compare {
             Compare::TwoPane => ui.columns(2, |columns| {
-                self.draft_pane(&mut columns[0], height);
-                self.refined_pane(&mut columns[1], height, state);
+                pane(&mut columns[0], height, |ui, height| self.draft_pane(ui, height));
+                pane(&mut columns[1], height, |ui, height| self.refined_pane(ui, height, state));
             }),
-            Compare::Draft => self.draft_pane(ui, height),
-            Compare::Refined => self.refined_pane(ui, height, state),
+            Compare::Draft => pane(ui, height, |ui, height| self.draft_pane(ui, height)),
+            Compare::Refined => pane(ui, height, |ui, height| self.refined_pane(ui, height, state)),
         }
+        ui.add_space(8.0);
         self.prompt(ui);
         self.run_buttons(ui, state);
         let t = Tokens::get(ui.ctx());
@@ -403,7 +408,8 @@ impl Generate {
         let t = Tokens::get(ui.ctx());
         let count = self.drafts.len();
         let Some(shot) = self.drafts.get_mut(self.picked) else {
-            ui.label(RichText::new(tl!("Describe the image, then Draft")).color(t.text_dim));
+            let start = fmt(tl!("Describe the image below, then Draft {n} to start"), &[("n", &self.draft_count.to_string())]);
+            empty_state(ui, tl!("Draft"), &start, height);
             return;
         };
         let title = fmt(tl!("Draft {n} of {count}"), &[("n", &(self.picked + 1).to_string()), ("count", &count.to_string())]);
@@ -424,7 +430,7 @@ impl Generate {
     fn refined_pane(&mut self, ui: &mut egui::Ui, height: f32, state: &mut AppState) {
         let t = Tokens::get(ui.ctx());
         let Some(shot) = &mut self.refined else {
-            ui.label(RichText::new(tl!("Pick a draft, then Refine")).color(t.text_dim));
+            empty_state(ui, tl!("Refined"), tl!("Pick a draft, then Refine"), height);
             return;
         };
         ui.label(RichText::new(tl!("Refined")).color(t.text));
@@ -628,7 +634,6 @@ impl Job for Generate {
             ui.label(RichText::new(tl!("Generate")).font(li_ui_kit::fonts::semibold(13.0)).color(t.text));
             ui.label(RichText::new(tl!("Draft and Refine")).color(t.text_dim));
         });
-        self.prompt(ui);
         section(ui, tl!("Models"), "");
         if Self::model_row(ui, tl!("Draft"), &mut self.draft_model) {
             let model = self.draft_model;
@@ -662,6 +667,25 @@ impl Job for Generate {
             Stage::Refine => self.start_refine(ctx, state),
         }
     }
+}
+
+/// A bordered pane `height` tall, as the panes stand side by side in the workspace.
+fn pane(ui: &mut egui::Ui, height: f32, content: impl FnOnce(&mut egui::Ui, f32)) {
+    let t = Tokens::get(ui.ctx());
+    egui::Frame::new().fill(t.dock).stroke(egui::Stroke::new(1.0, t.card_border)).corner_radius(t.radius).inner_margin(12.0).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.set_min_height(height);
+        content(ui, height - 80.0);
+    });
+}
+
+/// A pane with nothing in it yet: its name and what to do, centred.
+fn empty_state(ui: &mut egui::Ui, title: &str, hint: &str, height: f32) {
+    let t = Tokens::get(ui.ctx());
+    ui.label(RichText::new(title).color(t.text));
+    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), height), egui::Layout::centered_and_justified(egui::Direction::TopDown), |ui| {
+        ui.label(RichText::new(hint).color(t.text_dim));
+    });
 }
 
 /// An inspector section title with its dim note.

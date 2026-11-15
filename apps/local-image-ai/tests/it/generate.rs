@@ -19,7 +19,7 @@ fn drafts_arrive_one_seed_apart_at_half_the_requested_size() {
     h.get_by_label("Generate").click();
     h.run();
     assert_eq!(h.state().state.job, JobKind::Generate);
-    // The prompt shows under the image and in the inspector; both edit the same text.
+    // The prompt sits under the panes.
     h.get_all_by_label("Prompt").next().unwrap().focus();
     h.run();
     h.get_all_by_label("Prompt").next().unwrap().type_text("a cedar pergola over a stone patio");
