@@ -75,15 +75,18 @@ struct RefineControls {
     steps: u32,
     guidance: f32,
     denoise: f32,
+    /// Steps, guidance and denoise the user changed; the others follow li-ai's verified recipe.
+    edited: [bool; 3],
 }
 
 impl RefineControls {
     fn defaults(model: ModelId) -> Self {
         if let Some(d) = li_ai::refine::model_defaults(model) {
-            return Self { steps: d.steps, guidance: d.cfg, denoise: d.denoise };
+            return Self { steps: d.steps, guidance: d.cfg, denoise: d.denoise, edited: [false; 3] };
         }
         let info = model.info();
-        Self { steps: info.steps.default as u32, guidance: info.guidance.default, denoise: li_ai::catalog::refine_default_denoise(model) }
+        let denoise = li_ai::catalog::refine_default_denoise(model);
+        Self { steps: info.steps.default as u32, guidance: info.guidance.default, denoise, edited: [false; 3] }
     }
 }
 
@@ -200,9 +203,22 @@ impl Generate {
         }
     }
 
+    /// The refine model's controls; unedited fields show the recipe's values once discovery finds it.
     fn controls(&mut self) -> &mut RefineControls {
         let model = self.refine_model;
-        self.refine.entry(model).or_insert_with(|| RefineControls::defaults(model))
+        let defaults = RefineControls::defaults(model);
+        let controls = self.refine.entry(model).or_insert(defaults);
+        let [steps, guidance, denoise] = controls.edited;
+        if !steps {
+            controls.steps = defaults.steps;
+        }
+        if !guidance {
+            controls.guidance = defaults.guidance;
+        }
+        if !denoise {
+            controls.denoise = defaults.denoise;
+        }
+        controls
     }
 
     fn requested_size(&self) -> (u32, u32) {
@@ -236,6 +252,7 @@ impl Generate {
         request.mode = GenerateMode::Refine;
         (request.width, request.height) = fit(target, &self.refine_model.info().resolved.sizes);
         (request.seed, request.steps, request.guidance, request.denoise) = (seed, controls.steps, controls.guidance, controls.denoise);
+        request.refine_defaults = controls.edited.map(|edited| !edited);
         request
     }
 
@@ -267,19 +284,24 @@ impl Generate {
         }))
     }
 
-    fn start_refine(&mut self, ctx: &egui::Context, state: &AppState) -> anyhow::Result<Running> {
-        let (source, target, seed) = match self.source {
+    /// The image Refine starts from, the size to render it at and the seed.
+    fn refine_input(&self, state: &AppState) -> anyhow::Result<(RgbaImage, (u32, u32), u64)> {
+        match self.source {
             Source::Prompt => {
                 let shot = self.drafts.get(self.picked).context(tl!("Draft first, then pick the draft to refine"))?;
-                (shot.picture.image.clone(), self.requested_size(), if self.keep_seed { shot.seed } else { self.seed })
+                Ok((shot.picture.image.clone(), self.requested_size(), if self.keep_seed { shot.seed } else { self.seed }))
             }
             Source::OpenImage => {
                 let flat = state.doc().context(tl!("Open an image to refine"))?.doc.flatten();
                 let (width, height) = flat.dimensions();
                 let image = RgbaImage::from_raw(width, height, flat.to_rgba8()).context("the flattened image has the wrong size")?;
-                (image, (width, height), self.seed)
+                Ok((image, (width, height), self.seed))
             }
-        };
+        }
+    }
+
+    fn start_refine(&mut self, ctx: &egui::Context, state: &AppState) -> anyhow::Result<Running> {
+        let (source, target, seed) = self.refine_input(state)?;
         let mut request = self.refine_request(target, seed);
         let label = fmt(tl!("Refine - {model}"), &[("model", &self.refine_model.info().label)]);
         let (sender, inbox) = mpsc::channel();
@@ -583,12 +605,14 @@ impl Job for Generate {
         ui.add(egui::DragValue::new(&mut self.draft_count).range(1..=8)).labelled_by(label.id);
         let controls = self.controls();
         let label = ui.label(RichText::new(tl!("Refine steps")).color(t.text_dim));
-        ui.add(egui::DragValue::new(&mut controls.steps).range(1..=150)).labelled_by(label.id);
+        controls.edited[0] |= ui.add(egui::DragValue::new(&mut controls.steps).range(1..=150)).labelled_by(label.id).changed();
         let label = ui.label(RichText::new(tl!("Guidance")).color(t.text_dim));
-        ui.add(egui::DragValue::new(&mut controls.guidance).range(0.0..=30.0).speed(0.1).fixed_decimals(1)).labelled_by(label.id);
+        let guidance = egui::DragValue::new(&mut controls.guidance).range(0.0..=30.0).speed(0.1).fixed_decimals(1);
+        controls.edited[1] |= ui.add(guidance).labelled_by(label.id).changed();
         let label = ui.label(RichText::new(tl!("Denoise")).color(t.text_dim));
         let scale = li_ui_kit::slider::Scale { min: 0.05, max: 1.0, step: Some(0.01) };
-        ui.allocate_ui(egui::vec2(120.0, ui.available_height()), |ui| li_ui_kit::slider::editor(ui, &mut controls.denoise, scale, None).labelled_by(label.id));
+        let denoise = ui.allocate_ui(egui::vec2(120.0, ui.available_height()), |ui| li_ui_kit::slider::editor(ui, &mut controls.denoise, scale, None).labelled_by(label.id));
+        controls.edited[2] |= denoise.inner.changed();
         ui.label(RichText::new(format!("{:.2}", controls.denoise)).color(t.text));
     }
 
@@ -669,7 +693,7 @@ mod tests {
     #[test]
     fn refine_keeps_the_picked_seed_renders_the_full_size_and_drops_other_family_loras() {
         let mut generate = Generate::default();
-        generate.refine.insert(ModelId::Klein9B, RefineControls { steps: 28, guidance: 3.5, denoise: 0.45 });
+        generate.refine.insert(ModelId::Klein9B, RefineControls { steps: 28, guidance: 3.5, denoise: 0.45, edited: [true; 3] });
         generate.loras = vec![LoraUse { name: "not-installed.safetensors".into(), strength: 0.8 }];
         let request = generate.refine_request((2400, 1600), 418_207_552);
         assert_eq!(request.mode, GenerateMode::Refine);
@@ -677,6 +701,34 @@ mod tests {
         assert_eq!((request.width, request.height), (2048, 1360), "Klein's 2048 px limit, same shape, on its 16 px grid");
         assert_eq!((request.seed, request.steps, request.guidance, request.denoise), (418_207_552, 28, 3.5, 0.45));
         assert!(request.loras.is_empty(), "a LoRA the refine family cannot load stays out of the request");
+    }
+
+    #[test]
+    fn refine_starts_from_the_picked_draft_with_its_seed_unless_told_otherwise() {
+        let shot = |seed, shade| Shot {
+            picture: Picture::new(RgbaImage::from_pixel(4, 2, image::Rgba([shade, shade, shade, 255]))),
+            seed,
+            caption: String::new(),
+            recipe: Value::Null,
+        };
+        let state = AppState::new(Settings::default());
+        let mut generate = Generate { drafts: vec![shot(100, 10), shot(101, 20)], picked: 1, seed: 7, ..Generate::default() };
+        let (source, target, seed) = generate.refine_input(&state).unwrap();
+        assert_eq!((source.get_pixel(0, 0)[0], target, seed), (20, (2400, 1600), 101));
+        generate.keep_seed = false;
+        assert_eq!(generate.refine_input(&state).unwrap().2, 7, "the seed field wins when Refine does not keep the draft's seed");
+    }
+
+    #[test]
+    fn refine_leaves_unedited_sampling_to_the_verified_recipe() {
+        let mut generate = Generate::default();
+        // The options bar fills the controls on its first frame, before any discovery.
+        generate.controls();
+        assert_eq!(generate.refine_request((2400, 1600), 1).refine_defaults, [true; 3]);
+        let controls = generate.controls();
+        (controls.denoise, controls.edited[2]) = (0.6, true);
+        let request = generate.refine_request((2400, 1600), 1);
+        assert_eq!((request.refine_defaults, request.denoise), ([true, true, false], 0.6));
     }
 
     #[test]
