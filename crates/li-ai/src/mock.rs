@@ -882,7 +882,10 @@ mod tests {
         // Each candidate is its own seed, scored, and the picked one is the result.
         let region = &grown.regions[0];
         assert_eq!(region.candidates.iter().map(|c| c.seed).collect::<Vec<_>>(), [1, 2]);
-        assert_eq!(grown.alternative(region.picked).unwrap().data, grown.image.data);
+        let (area, picked) = grown.alternative(region.picked).unwrap();
+        assert_eq!(Some(area), crate::imaging::bbox(&grown.mask, 0), "alternatives cover only the repaired area");
+        let result = grown.image.crop(area.x0 as usize, area.y0 as usize, area.width() as usize, area.height() as usize);
+        assert_eq!(picked.data, result.data);
         assert!(grown.alternative(2).is_none());
         let subject =
             RgbaImage::from_fn(

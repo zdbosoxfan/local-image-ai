@@ -378,9 +378,10 @@ fn ai_remove(s: &mut Session, p: &Value) -> Result<Value> {
                 if out.regions.iter().all(|r| r.picked == k) {
                     continue;
                 }
-                if let Some(image) = out.alternative(k) {
+                if let Some((area, image)) = out.alternative(k) {
                     ctx.check()?;
-                    alternatives.push((k, surface_from(&doc, region, &image, alpha)?));
+                    let rect = Rect::from_xywh(region.x0 + area.x0 as i32, region.y0 + area.y0 as i32, area.width(), area.height());
+                    alternatives.push((k, surface_from(&doc, rect, &image, |x, y| alpha(area.x0 + x, area.y0 + y))?));
                 }
             }
             let candidates: Vec<Value> = out

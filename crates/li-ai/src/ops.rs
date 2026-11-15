@@ -96,11 +96,12 @@ pub struct Removal {
 
 /// The candidates generated for one removal region.
 pub struct RegionCandidates {
-    /// The context crop the region was generated in.
-    pub crop: Rect,
     /// The index of the candidate used in [`Removal::image`].
     pub picked: usize,
     pub candidates: Vec<Candidate>,
+    /// The bounds of the region's repaired pixels in the image; candidates keep only this area.
+    area: Rect,
+    /// The repaired selection over `area`.
     mask: GrayImage,
 }
 
@@ -108,22 +109,28 @@ pub struct RegionCandidates {
 pub struct Candidate {
     pub seed: u64,
     pub score: imaging::CandidateScore,
+    /// The blended pixels over the region's area.
     blended: RgbFrame,
 }
 
 impl Removal {
-    /// The result with candidate `k` used in every region, or `None` if a region has fewer.
-    pub fn alternative(&self, k: usize) -> Option<RgbFrame> {
-        let mut out = self.image.clone();
+    /// The result with candidate `k` used in every region, over the bounds of every region's
+    /// repaired pixels (the only place alternatives differ from [`Self::image`]), or `None` if a
+    /// region has fewer candidates.
+    pub fn alternative(&self, k: usize) -> Option<(Rect, RgbFrame)> {
+        let area =
+            self.regions.iter().map(|r| r.area).reduce(|a, b| Rect { x0: a.x0.min(b.x0), y0: a.y0.min(b.y0), x1: a.x1.max(b.x1), y1: a.y1.max(b.y1) })?;
+        let mut out = self.image.crop(area.x0 as usize, area.y0 as usize, area.width() as usize, area.height() as usize);
         for r in &self.regions {
             let c = r.candidates.get(k)?;
+            let (dx, dy) = ((r.area.x0 - area.x0) as usize, (r.area.y0 - area.y0) as usize);
             for (x, y, m) in r.mask.enumerate_pixels() {
                 if m[0] > 0 {
-                    out.set(r.crop.x0 as usize + x as usize, r.crop.y0 as usize + y as usize, c.blended.get(x as usize, y as usize));
+                    out.set(dx + x as usize, dy + y as usize, c.blended.get(x as usize, y as usize));
                 }
             }
         }
-        Some(out)
+        Some((area, out))
     }
 }
 
@@ -500,6 +507,8 @@ impl Ai {
             let highlighted = imaging::klein_highlight(&crop.to_rgb8(), in_crop);
             let png = imaging::encode_png(&highlighted)?;
             let crop_mask = imageops::crop_imm(&region_mask, b.x0, b.y0, b.width(), b.height()).to_image();
+            let Some(m) = imaging::bbox(&crop_mask, 0) else { continue };
+            let area_mask = imageops::crop_imm(&crop_mask, m.x0, m.y0, m.width(), m.height()).to_image();
             let crop_object = GrayImage::from_fn(b.width(), b.height(), |x, y| {
                 let (gx, gy) = (b.x0 + x, b.y0 + y);
                 let inside = gx >= region.x0 && gx < region.x1 && gy >= region.y0 && gy < region.y1;
@@ -532,15 +541,17 @@ impl Ai {
                     imaging::restore_grain(&mut blended, &crop_mask, candidate_seed);
                 }
                 let score = imaging::score_candidate(&crop, &blended, &crop_mask, &crop_object);
+                let blended = blended.crop(m.x0 as usize, m.y0 as usize, m.width() as usize, m.height() as usize);
                 options.push(Candidate { seed: candidate_seed, score, blended });
             }
             let picked = (0..options.len()).min_by(|&p, &q| options[p].score.total.total_cmp(&options[q].score.total)).unwrap_or(0);
-            for (x, y, m) in crop_mask.enumerate_pixels() {
-                if m[0] > 0 {
-                    current.set(bx + x as usize, by + y as usize, options[picked].blended.get(x as usize, y as usize));
+            let area = Rect { x0: b.x0 + m.x0, y0: b.y0 + m.y0, x1: b.x0 + m.x1, y1: b.y0 + m.y1 };
+            for (x, y, v) in area_mask.enumerate_pixels() {
+                if v[0] > 0 {
+                    current.set(area.x0 as usize + x as usize, area.y0 as usize + y as usize, options[picked].blended.get(x as usize, y as usize));
                 }
             }
-            results.push(RegionCandidates { crop: b, picked, candidates: options, mask: crop_mask });
+            results.push(RegionCandidates { picked, candidates: options, area, mask: area_mask });
         }
         Ok((current, results))
     }
