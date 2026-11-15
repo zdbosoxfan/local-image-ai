@@ -111,6 +111,7 @@ impl AppState {
                 }
             }
             Outcome::Image { name, image } => self.add_doc(name, None, image)?,
+            Outcome::Kept => {}
         }
         Ok(())
     }
@@ -123,6 +124,8 @@ pub enum Outcome {
     Patch { doc: u64, job: li_ai_doc::Job, patch: Image, recipe: Value },
     /// A new image, opened as its own document.
     Image { name: String, image: Image },
+    /// The job kept its results to show them itself, as Generate keeps drafts for the user to pick.
+    Kept,
 }
 
 /// A job working on its own thread.

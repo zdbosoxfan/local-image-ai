@@ -135,6 +135,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         }
     });
     egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
+        if state.job == JobKind::Generate {
+            jobs.generate.workspace(ui, state);
+            return;
+        }
         if state.doc().is_none() {
             firstrun::show(ui, state);
             return;
