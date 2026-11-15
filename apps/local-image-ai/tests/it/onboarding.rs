@@ -283,3 +283,30 @@ fn the_shortcut_sheet_keeps_each_note_clear_of_the_source_column() {
         }
     });
 }
+
+#[test]
+fn the_start_page_reads_the_model_folder_when_it_opens_not_every_frame() {
+    let models = scratch_file("models").parent().unwrap().to_owned();
+    let (store, _) = local_image_store(json!({ "model_directory": models.display().to_string() }));
+    with_store_backend(store, || {
+        let mut h = app();
+        h.state_mut().state.job = JobKind::Upscale;
+        h.run_steps(2);
+        assert!(h.query_by_label("Not downloaded").is_some(), "Upscale's model is not in the empty folder");
+
+        for file in h.state_mut().jobs.get_mut(JobKind::Upscale).files() {
+            let path = li_ai::download::target_path(&models, &file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"synthetic").unwrap();
+        }
+        h.run_steps(2);
+        assert!(h.query_by_label("Not downloaded").is_some(), "the folder, maybe on a NAS, is not read again while the page stays open");
+
+        h.state_mut().state.add_doc("synthetic.tif".into(), None, Image::from_u8(4, 4, ChannelLayout::Rgb, vec![90; 48]).unwrap()).unwrap();
+        h.run_steps(2);
+        h.state_mut().state.docs.clear();
+        h.run_steps(2);
+        assert!(h.query_by_label("Not downloaded").is_none() && h.query_by_label("Present").is_some(), "reopening the page reads the folder");
+    });
+    std::fs::remove_dir_all(models).unwrap();
+}

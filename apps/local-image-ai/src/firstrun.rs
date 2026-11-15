@@ -1,7 +1,7 @@
 //! The start screen shown while no image is open: pick a task, see whether ComfyUI answers and how
 //! to set it up, and what this machine has for the models (GPU memory, RAM, model folder).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Once, OnceLock};
 
 use egui::{Color32, Id, Rect, RichText, Sense, Stroke, StrokeKind, UiBuilder, pos2, vec2};
@@ -73,7 +73,8 @@ fn tasks(ui: &mut egui::Ui, state: &mut AppState, jobs: &mut Jobs) -> Option<Sta
     });
     ui.add_space(16.0);
     let up = comfy_up(state.status.engine());
-    let model_dir = state.settings.ai.model_dir();
+    let on_disk = on_disk(ui.ctx(), jobs, &state.settings.ai.model_dir());
+    let files = |kind| on_disk.iter().find(|(k, _)| *k == kind).map_or(&[][..], |(_, files)| files.as_slice());
     let gap = 12.0;
     let columns = if ui.available_width() > 640.0 { 3 } else { 2 };
     let width = (ui.available_width() - gap * (columns - 1) as f32) / columns as f32;
@@ -81,7 +82,7 @@ fn tasks(ui: &mut egui::Ui, state: &mut AppState, jobs: &mut Jobs) -> Option<Sta
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for &kind in row {
-                let missing = jobs.get_mut(kind).files().iter().filter(|f| !li_ai::download::target_path(&model_dir, f).exists()).count();
+                let missing = files(kind).iter().filter(|(_, present)| !present).count();
                 if task_card(ui, kind, state.job == kind, task_status(kind, up, missing, &t), width).clicked() {
                     state.job = kind;
                 }
@@ -91,15 +92,46 @@ fn tasks(ui: &mut egui::Ui, state: &mut AppState, jobs: &mut Jobs) -> Option<Sta
     }
     ui.label(RichText::new(tl!("Or drop a TIFF, JPEG or PNG anywhere in this window.")).color(t.text_faint));
     ui.add_space(16.0);
-    if needs(ui, state.job, &jobs.get_mut(state.job).files(), &model_dir) {
+    if needs(ui, state.job, files(state.job)) {
         asked = Some(Start::Models);
     }
     asked
 }
 
+/// Each task's files, each with whether it is in the model folder.
+type OnDisk = Arc<Vec<(JobKind, Vec<(FileSpec, bool)>)>>;
+
+/// The tasks' files and which are on disk, read again only when that can have changed: when the
+/// start page opens (back from the model library, say), the model folder moves or a download
+/// installs files. The folder can be on a NAS, so it is not read every frame.
+fn on_disk(ctx: &egui::Context, jobs: &mut Jobs, model_dir: &Path) -> OnDisk {
+    #[derive(Clone)]
+    struct Read {
+        frame: u64,
+        model_dir: PathBuf,
+        installs: u64,
+        tasks: OnDisk,
+    }
+    let id = screen_id().with("on-disk");
+    let (frame, installs) = (ctx.cumulative_frame_nr(), crate::models::installs());
+    let kept = ctx.data(|d| d.get_temp::<Read>(id)).filter(|r| frame <= r.frame + 1 && r.model_dir == model_dir && r.installs == installs);
+    let mut read = kept.unwrap_or_else(|| {
+        let present = |file: FileSpec| {
+            let on_disk = li_ai::download::target_path(model_dir, &file).exists();
+            (file, on_disk)
+        };
+        let tasks = JobKind::ALL.iter().map(|&kind| (kind, jobs.get_mut(kind).files().into_iter().map(present).collect())).collect();
+        Read { frame, model_dir: model_dir.to_owned(), installs, tasks: Arc::new(tasks) }
+    });
+    read.frame = frame;
+    let tasks = Arc::clone(&read.tasks);
+    ctx.data_mut(|d| d.insert_temp(id, read));
+    tasks
+}
+
 /// The picked task's files: part, name, size, licence and whether it is on disk, under the
 /// strictest licence, which is the task's. `true` when Get them in Models was pressed.
-fn needs(ui: &mut egui::Ui, kind: JobKind, files: &[FileSpec], model_dir: &Path) -> bool {
+fn needs(ui: &mut egui::Ui, kind: JobKind, files: &[(FileSpec, bool)]) -> bool {
     let t = Tokens::get(ui.ctx());
     let mut asked = false;
     card_frame(ui).show(ui, |ui| {
@@ -108,7 +140,7 @@ fn needs(ui: &mut egui::Ui, kind: JobKind, files: &[FileSpec], model_dir: &Path)
             let title = li_i18n::fmt(tl!("{task} - what it needs"), &[("task", task_text(kind).0)]);
             ui.label(RichText::new(title).font(fonts::semibold(13.0)).color(t.text));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                li_ai_ui::library::licence_chip(ui, &licence::strictest(files.iter().map(|f| licence::client_use(f, None))));
+                li_ai_ui::library::licence_chip(ui, &licence::strictest(files.iter().map(|(f, _)| licence::client_use(f, None))));
             });
         });
         ui.label(RichText::new(tl!("The strictest file sets the task's licence.")).color(t.text_faint));
@@ -117,20 +149,19 @@ fn needs(ui: &mut egui::Ui, kind: JobKind, files: &[FileSpec], model_dir: &Path)
             return;
         }
         ui.add_space(6.0);
-        let missing: Vec<&FileSpec> = files.iter().filter(|f| !li_ai::download::target_path(model_dir, f).exists()).collect();
+        let missing: Vec<&FileSpec> = files.iter().filter(|(_, present)| !present).map(|(f, _)| f).collect();
         egui::Grid::new("start-needs").num_columns(5).spacing(vec2(16.0, 6.0)).striped(false).show(ui, |ui| {
             for title in [tl!("Part"), tl!("File"), tl!("Size"), tl!("Licence"), tl!("Check")] {
                 ui.label(RichText::new(title).font(fonts::semibold(11.0)).color(t.text_faint));
             }
             ui.end_row();
-            for file in files {
+            for (file, present) in files {
                 ui.label(RichText::new(part(file.role)).color(t.text_dim));
                 ui.label(RichText::new(&file.name).font(fonts::mono(11.0)).color(t.text));
                 let size = if file.bytes == 0 { tl!("n/a").to_owned() } else { li_ai::download::human_bytes(file.bytes) };
                 ui.label(RichText::new(size).color(t.text_dim));
                 li_ai_ui::library::licence_chip(ui, &licence::client_use(file, None));
-                let present = !missing.iter().any(|m| m.name == file.name);
-                let (dot, text) = if present { (t.success, tl!("Present")) } else { (t.warning, tl!("Not downloaded")) };
+                let (dot, text) = if *present { (t.success, tl!("Present")) } else { (t.warning, tl!("Not downloaded")) };
                 ui.horizontal(|ui| {
                     let (rect, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
                     ui.painter().circle_filled(rect.center(), 3.5, dot);

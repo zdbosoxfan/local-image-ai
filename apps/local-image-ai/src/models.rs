@@ -1,5 +1,7 @@
 //! The model library and browser, shared with Local Image through `li-ai-ui`.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use li_ai_ui::library::{Job, Library};
 
 use crate::jobs::JobKind;
@@ -15,8 +17,11 @@ impl li_ai_ui::Services for Services {
 
     fn refresh(&self) {}
 
-    /// The library reads the model folder again on its own every two seconds.
-    fn models_installed(&self) {}
+    /// The library reads the model folder again on its own every two seconds; the start page
+    /// reads it when [`installs`] changes.
+    fn models_installed(&self) {
+        INSTALLS.fetch_add(1, Ordering::Relaxed);
+    }
 
     fn ask_remove(&self, what: String, target: li_ai_ui::Removal) {
         li_ai_ui::library::request_delete(what, target);
@@ -26,6 +31,13 @@ impl li_ai_ui::Services for Services {
     fn set_up(&self, key: &str) {
         log::warn!("model setup for {key} is not part of Local Image AI");
     }
+}
+
+static INSTALLS: AtomicU64 = AtomicU64::new(0);
+
+/// How many downloads have installed model files since the app started.
+pub fn installs() -> u64 {
+    INSTALLS.load(Ordering::Relaxed)
 }
 
 pub struct Models {
