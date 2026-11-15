@@ -9,7 +9,9 @@ use li_gpu::health::DeviceHealth;
 use crate::shaders::{CANVAS_WGSL, MIP_WGSL};
 use crate::texels::texel_bytes;
 use crate::view::{View, filter_mode};
-use crate::{CanvasStyle, FORMAT, FORMAT_HIGH, TILE_UNIFORM_SIZE, VIEW_FLOATS, VIEW_UNIFORM_SIZE, wgpu};
+use crate::{CanvasStyle, DEFAULT_TILE, FORMAT, FORMAT_HIGH, MASK_FORMAT, MaskUpload, TILE_UNIFORM_SIZE, VIEW_FLOATS, VIEW_UNIFORM_SIZE, wgpu};
+
+const TINT_UNIFORM_SIZE: u64 = 16;
 
 /// Premultiplied "over", with egui's alpha rule (keeps a transparent window's alpha sane).
 pub const PREMULTIPLIED_OVER: wgpu::BlendState = wgpu::BlendState {
@@ -48,6 +50,11 @@ pub struct Core {
     pub identity_lut: wgpu::BindGroup,
     /// Transparency checkerboard and gamut warning colours.
     pub style: CanvasStyle,
+    /// Selection masks per view key ([`crate::Canvas::paint_mask`]).
+    pub masks: HashMap<u64, MaskTextures>,
+    pub mask_pipeline: wgpu::RenderPipeline,
+    pub mask_mip_pipeline: wgpu::RenderPipeline,
+    pub tint_bgl: wgpu::BindGroupLayout,
 }
 
 impl Core {
@@ -92,6 +99,16 @@ impl Core {
         // The final shader composites its checker/background and returns alpha=1. Opaque
         // stores are equivalent to "over" and avoid an extra fixed-function precision step.
         let tile_pipeline = pipeline(device, "pc_canvas_tile", &canvas_layout, &canvas_module, ("vs_tile", "fs_tile"), target, None);
+        let tint_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("pc_mask_tint"),
+            entries: &[uniform_entry(1, TINT_UNIFORM_SIZE, wgpu::ShaderStages::FRAGMENT)],
+        });
+        let mask_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("pc_mask"),
+            bind_group_layouts: &[Some(&view_bgl), Some(&tile_bgl), Some(&tint_bgl)],
+            immediate_size: 0,
+        });
+        let mask_pipeline = pipeline(device, "pc_mask", &mask_layout, &canvas_module, ("vs_tile", "fs_mask"), target, Some(PREMULTIPLIED_OVER));
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("pc_canvas_trilinear"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -107,6 +124,7 @@ impl Core {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("pc_mip"), bind_group_layouts: &[Some(&mip_bgl)], immediate_size: 0 });
         let mip_pipeline = pipeline(device, "pc_mip", &mip_layout, &mip_module, ("vs", "fs"), FORMAT, None);
         let mip_pipeline_high = high.then(|| pipeline(device, "pc_mip_16f", &mip_layout, &mip_module, ("vs", "fs"), FORMAT_HIGH, None));
+        let mask_mip_pipeline = pipeline(device, "pc_mip_mask", &mip_layout, &mip_module, ("vs", "fs"), MASK_FORMAT, None);
         let mip_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("pc_mip"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -136,12 +154,20 @@ impl Core {
             luts: HashMap::new(),
             identity_lut,
             style: CanvasStyle::default(),
+            masks: HashMap::new(),
+            mask_pipeline,
+            mask_mip_pipeline,
+            tint_bgl,
         }
     }
 
     /// The mip-chain pipeline for `format` tiles.
     pub fn mip_pipeline(&self, format: wgpu::TextureFormat) -> Option<&wgpu::RenderPipeline> {
-        if format == FORMAT_HIGH { self.mip_pipeline_high.as_ref() } else { Some(&self.mip_pipeline) }
+        match format {
+            FORMAT_HIGH => self.mip_pipeline_high.as_ref(),
+            MASK_FORMAT => Some(&self.mask_mip_pipeline),
+            _ => Some(&self.mip_pipeline),
+        }
     }
 
     /// Whether document `doc` has been uploaded with this size.
@@ -318,15 +344,7 @@ impl Core {
             return;
         }
         let Some(gpu) = self.views.get(&view.params.view_key) else { return };
-        let [sw, sh] = info.screen_size_px;
-        let clip = info.clip_rect_in_pixels();
-        if clip.width_px <= 0 || clip.height_px <= 0 || sw == 0 || sh == 0 {
-            return;
-        }
-        // Work in whole-screen pixel coordinates; the scissor does the clipping.
-        pass.set_viewport(0.0, 0.0, sw as f32, sh as f32, 0.0, 1.0);
-        pass.set_scissor_rect(clip.left_px.max(0) as u32, clip.top_px.max(0) as u32, clip.width_px as u32, clip.height_px as u32);
-        pass.set_bind_group(0, &gpu.bind_group, &[]);
+        let Some(clip) = begin_view(info, pass, gpu) else { return };
         if view.params.shadow {
             pass.set_pipeline(&self.shadow_pipeline);
             pass.draw(0..6, 0..1);
@@ -336,21 +354,92 @@ impl Core {
         if scaled.is_none() && doc.size != view.params.doc_size {
             return;
         }
-        let camera = view.camera(info.pixels_per_point);
-        let (cx0, cy0) = (clip.left_px as f32, clip.top_px as f32);
-        let (cx1, cy1) = (cx0 + clip.width_px as f32, cy0 + clip.height_px as f32);
         pass.set_pipeline(&self.tile_pipeline);
         pass.set_bind_group(2, self.luts.get(&(view.params.doc, view.params.output)).unwrap_or(&self.identity_lut), &[]);
-        for t in &doc.tiles {
-            let raster_scale = gpu.frame_data[29];
-            let [tx, ty, tw, th] = t.rect.map(|v| v as f32 / raster_scale);
-            let bounds = camera.screen_bounds(egui::Rect::from_min_size(egui::pos2(tx, ty), egui::vec2(tw, th)));
-            if bounds.right() < cx0 || bounds.bottom() < cy0 || bounds.left() > cx1 || bounds.top() > cy1 {
-                continue;
-            }
-            pass.set_bind_group(1, &t.bind_group, &[]);
-            pass.draw(0..6, 0..1);
+        draw_tiles(pass, view.camera(info.pixels_per_point), clip, &doc.tiles, gpu.frame_data[29]);
+    }
+
+    /// Replace a rectangle of view `view_key`'s selection mask (see [`MaskUpload`]); the mask
+    /// covers a `doc_size` document.
+    pub fn upload_mask(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, view_key: u64, doc_size: [u32; 2], upload: &MaskUpload) {
+        let MaskUpload { origin, size, coverage, written } = upload;
+        if !self.health.can_present()
+            || size[0] == 0
+            || size[1] == 0
+            || coverage.len() as u64 != u64::from(size[0]) * u64::from(size[1])
+            || origin[0].saturating_add(size[0]) > doc_size[0]
+            || origin[1].saturating_add(size[1]) > doc_size[1]
+        {
+            return;
         }
+        if *origin == [0, 0] && *size == doc_size && self.masks.get(&view_key).is_none_or(|m| m.textures.size != doc_size) {
+            let tile = DEFAULT_TILE.min(device.limits().max_texture_dimension_2d);
+            let textures = DocTextures::new(device, self, doc_size, tile, MASK_FORMAT);
+            let tint = init_buffer(device, "pc_mask_tint", &[0; TINT_UNIFORM_SIZE as usize], wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
+            let tint_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("pc_mask_tint"),
+                layout: &self.tint_bgl,
+                entries: &[wgpu::BindGroupEntry { binding: 1, resource: tint.as_entire_binding() }],
+            });
+            self.masks.insert(view_key, MaskTextures { textures, tint, tint_group });
+        }
+        let Some(mask) = self.masks.get(&view_key).filter(|m| m.textures.size == doc_size) else { return };
+        mask.textures.write(queue, *origin, *size, size[0], coverage);
+        mask.textures.regenerate_mips(device, queue, self, [origin[0], origin[1], origin[0] + size[0], origin[1] + size[1]]);
+        written.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Set view `view_key`'s mask tint: straight-alpha, sRGB-encoded RGBA.
+    pub fn write_tint(&self, queue: &wgpu::Queue, view_key: u64, tint: [f32; 4]) {
+        if let Some(mask) = self.masks.get(&view_key)
+            && self.health.can_present()
+        {
+            queue.write_buffer(&mask.tint, 0, &f32_bytes(&tint));
+        }
+    }
+
+    /// Draw the selection mask of `view` (prepared this frame) over what is already painted.
+    pub fn paint_mask(&self, info: &egui::PaintCallbackInfo, pass: &mut wgpu::RenderPass<'static>, view: &View) {
+        if !self.health.can_present() {
+            return;
+        }
+        let key = view.params.view_key;
+        let (Some(gpu), Some(mask)) = (self.views.get(&key), self.masks.get(&key)) else { return };
+        if mask.textures.size != view.params.doc_size {
+            return;
+        }
+        let Some(clip) = begin_view(info, pass, gpu) else { return };
+        pass.set_pipeline(&self.mask_pipeline);
+        pass.set_bind_group(2, &mask.tint_group, &[]);
+        draw_tiles(pass, view.camera(info.pixels_per_point), clip, &mask.textures.tiles, 1.0);
+    }
+}
+
+/// Sets the whole-screen viewport (the scissor does the clipping) and `gpu`'s view uniforms.
+/// Returns the clip rect in device pixels, or `None` when nothing of it is on screen.
+fn begin_view(info: &egui::PaintCallbackInfo, pass: &mut wgpu::RenderPass<'static>, gpu: &ViewGpu) -> Option<egui::Rect> {
+    let [sw, sh] = info.screen_size_px;
+    let clip = info.clip_rect_in_pixels();
+    if clip.width_px <= 0 || clip.height_px <= 0 || sw == 0 || sh == 0 {
+        return None;
+    }
+    pass.set_viewport(0.0, 0.0, sw as f32, sh as f32, 0.0, 1.0);
+    pass.set_scissor_rect(clip.left_px.max(0) as u32, clip.top_px.max(0) as u32, clip.width_px as u32, clip.height_px as u32);
+    pass.set_bind_group(0, &gpu.bind_group, &[]);
+    let (x, y) = (clip.left_px as f32, clip.top_px as f32);
+    Some(egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(clip.width_px as f32, clip.height_px as f32)))
+}
+
+/// Draws each tile whose screen bounds meet `clip` with the pipeline already set.
+fn draw_tiles(pass: &mut wgpu::RenderPass<'static>, camera: crate::camera::Camera, clip: egui::Rect, tiles: &[Tile], raster_scale: f32) {
+    for t in tiles {
+        let [tx, ty, tw, th] = t.rect.map(|v| v as f32 / raster_scale);
+        let bounds = camera.screen_bounds(egui::Rect::from_min_size(egui::pos2(tx, ty), egui::vec2(tw, th)));
+        if bounds.right() < clip.left() || bounds.bottom() < clip.top() || bounds.left() > clip.right() || bounds.top() > clip.bottom() {
+            continue;
+        }
+        pass.set_bind_group(1, &t.bind_group, &[]);
+        pass.draw(0..6, 0..1);
     }
 }
 
@@ -391,6 +480,13 @@ pub fn lut_bind_group(
 /// The 2³ identity LUT (unused unless a document has none and `display` is set).
 fn identity_lut_bytes() -> Vec<u8> {
     (0..8).flat_map(|i| [if i & 1 != 0 { 255 } else { 0 }, if i & 2 != 0 { 255 } else { 0 }, if i & 4 != 0 { 255 } else { 0 }, 0]).collect()
+}
+
+/// A view's selection mask: R8 coverage tiles and the tint they are drawn with.
+pub struct MaskTextures {
+    pub textures: DocTextures,
+    pub tint: wgpu::Buffer,
+    pub tint_group: wgpu::BindGroup,
 }
 
 pub struct ViewGpu {

@@ -42,6 +42,8 @@ pub const DEFAULT_TILE: u32 = 8192;
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Canvas texture format of high-bit documents.
 pub const FORMAT_HIGH: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// Texture format of selection masks: 8-bit coverage, a quarter of an RGBA8 document.
+pub const MASK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 pub const VIEW_UNIFORM_SIZE: u64 = 144;
 pub const VIEW_FLOATS: usize = 36;
 pub const TILE_UNIFORM_SIZE: u64 = 32;
@@ -77,6 +79,19 @@ pub struct ViewParams {
     pub flip: bool,
     /// Clockwise view rotation in radians; production callers remain upright until activation.
     pub rotation: f32,
+}
+
+/// New coverage for a rectangle of a view's selection mask: `size[0] * size[1]` bytes, row-major.
+/// A rectangle covering the whole document (re)creates the mask texture; any other rectangle
+/// updates an existing texture of that document size and is dropped otherwise.
+#[derive(Clone, Debug)]
+pub struct MaskUpload {
+    pub origin: [u32; 2],
+    pub size: [u32; 2],
+    pub coverage: Vec<u8>,
+    /// Set once the coverage is in the texture. An upload that never gets there (its frame was
+    /// not drawn, or there was no texture to update) has to be sent again.
+    pub written: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Canvas colours from Preferences › Transparency & Gamut.
@@ -173,6 +188,16 @@ impl Canvas {
     /// Add the paint callback drawing `params` into `rect` (clipped by the painter's clip rect).
     pub fn paint(painter: &egui::Painter, rect: egui::Rect, params: ViewParams) {
         painter.add(egui_wgpu::Callback::new_paint_callback(rect, view::ViewCallback(View { rect, params })));
+    }
+
+    /// Add the paint callback drawing the selection mask of view `params.view_key` over what is
+    /// already painted, as `tint` scaled by the mask's coverage. `upload` is applied to the mask
+    /// texture first. The texture belongs to the view, not to `params.doc`, and is only redrawn
+    /// at `params.doc_size`. Give the mask its own `view_key`: the image view and the mask view
+    /// both write their view's uniforms every frame.
+    pub fn paint_mask(painter: &egui::Painter, rect: egui::Rect, params: ViewParams, tint: egui::Color32, upload: Option<MaskUpload>) {
+        let tint = tint.to_srgba_unmultiplied().map(|c| f32::from(c) / 255.0);
+        painter.add(egui_wgpu::Callback::new_paint_callback(rect, view::MaskCallback { view: View { rect, params }, tint, upload }));
     }
 }
 

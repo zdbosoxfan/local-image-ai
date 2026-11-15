@@ -2,7 +2,9 @@
 //! uploads, what its paint callback shows, and a lost device. Fails without a hardware GPU.
 
 use eframe::wgpu;
-use li_canvas::{Canvas, ViewParams};
+use std::sync::atomic::Ordering;
+
+use li_canvas::{Canvas, MaskUpload, ViewParams};
 use li_gpu::health::Fault;
 
 const TILE: u32 = 64;
@@ -101,6 +103,89 @@ fn paint_shows_the_mip_chain_at_half_zoom_and_follows_damage_rects() {
             assert_eq!(p.0[..3], [255; 3], "damaged screen pixel ({x}, {y})");
         } else {
             assert!(grey(p), "undamaged screen pixel ({x}, {y}): {p:?}");
+        }
+    }
+    drop(h);
+    li_gpu::device::release_window();
+}
+
+fn upload(origin: [u32; 2], size: [u32; 2], coverage: Vec<u8>) -> MaskUpload {
+    MaskUpload { origin, size, coverage, written: Default::default() }
+}
+
+struct MaskWindow {
+    image: ViewParams,
+    mask: ViewParams,
+    upload: Option<MaskUpload>,
+    size: egui::Vec2,
+}
+
+impl eframe::App for MaskWindow {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, self.size);
+        Canvas::paint(ui.painter(), rect, self.image);
+        Canvas::paint_mask(ui.painter(), rect, self.mask, egui::Color32::from_rgba_unmultiplied(255, 0, 0, 128), self.upload.clone());
+    }
+}
+
+#[test]
+fn the_mask_tints_only_covered_pixels_and_follows_its_uploads() {
+    let _gpu = li_testkit::gpu::lock();
+    // A 16 x 8 white document at 8 screen pixels per document pixel.
+    let (screen, doc) = ([128_u32, 64_u32], [16_u32, 8_u32]);
+    let size = egui::vec2(screen[0] as f32, screen[1] as f32);
+    let image = ViewParams {
+        doc: 1,
+        doc_size: doc,
+        zoom: 8.0,
+        center: [8.0, 4.0],
+        shadow: false,
+        pixel_grid: false,
+        view_key: 1,
+        display: 0,
+        output: 0,
+        hdr: None,
+        flip: false,
+        rotation: 0.0,
+    };
+    let mask = ViewParams { view_key: 2, ..image };
+    let mut h = egui_kittest::Harness::builder().with_size(size).with_pixels_per_point(1.0).wgpu_setup(li_canvas::wgpu_setup()).build_eframe(|cc| {
+        let canvas = hardware_canvas(cc.wgpu_render_state.as_ref().expect("real GPU required"));
+        canvas.upload_full(1, doc, &[255; 16 * 8 * 4]);
+        // Before the mask exists, a partial upload has nothing to update.
+        MaskWindow { image, mask, upload: Some(upload([0, 0], [4, 4], vec![255; 16])), size }
+    });
+    let white = |p: &image::Rgba<u8>| p.0[..3] == [255; 3];
+    let written = |h: &egui_kittest::Harness<'_, MaskWindow>| h.state().upload.as_ref().is_some_and(|u| u.written.load(Ordering::Acquire));
+    h.run();
+    assert!(h.render().unwrap().pixels().all(white), "no mask texture yet, nothing is tinted");
+    assert!(!written(&h), "the dropped upload says so");
+
+    // The left half covered.
+    let coverage = (0..doc[1]).flat_map(|_| (0..doc[0]).map(|x| if x < 8 { 255 } else { 0 })).collect();
+    h.state_mut().upload = Some(upload([0, 0], doc, coverage));
+    h.run();
+    assert!(!written(&h), "nothing is written until the frame is drawn");
+    let shot = h.render().unwrap();
+    assert!(written(&h));
+    let tinted = *shot.get_pixel(4, 4);
+    assert!(tinted.0[0] == 255 && (50..250).contains(&tinted.0[1]) && tinted.0[1] == tinted.0[2], "half-alpha red over white: {tinted:?}");
+    for (x, y, p) in shot.enumerate_pixels() {
+        if x < 64 {
+            assert_eq!(*p, tinted, "covered screen pixel ({x}, {y})");
+        } else {
+            assert!(white(p), "uncovered screen pixel ({x}, {y}): {p:?}");
+        }
+    }
+
+    // Clearing the top-left 4 x 4 document pixels untints only that 32 x 32 screen square.
+    h.state_mut().upload = Some(upload([0, 0], [4, 4], vec![0; 16]));
+    h.run();
+    for (x, y, p) in h.render().unwrap().enumerate_pixels() {
+        if x < 32 && y < 32 || x >= 64 {
+            assert!(white(p), "uncovered screen pixel ({x}, {y}): {p:?}");
+        } else {
+            assert_eq!(*p, tinted, "covered screen pixel ({x}, {y})");
         }
     }
     drop(h);

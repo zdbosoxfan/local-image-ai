@@ -3,7 +3,7 @@ use eframe::egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 
 use crate::camera::Camera;
 use crate::gpu::Core;
-use crate::{CanvasStyle, VIEW_FLOATS, ViewParams, wgpu};
+use crate::{CanvasStyle, MaskUpload, VIEW_FLOATS, ViewParams, wgpu};
 
 /// A view drawn into `rect` (egui points).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -111,6 +111,39 @@ impl CallbackTrait for ViewCallback {
     fn paint(&self, info: egui::PaintCallbackInfo, pass: &mut wgpu::RenderPass<'static>, resources: &CallbackResources) {
         if let Some(core) = resources.get::<Core>() {
             core.paint_view(&info, pass, &self.0, None);
+        }
+    }
+}
+
+/// Draws the selection mask of a view, uploading its new coverage first.
+pub(crate) struct MaskCallback {
+    pub(crate) view: View,
+    pub(crate) tint: [f32; 4],
+    pub(crate) upload: Option<MaskUpload>,
+}
+
+impl CallbackTrait for MaskCallback {
+    fn prepare(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        screen: &ScreenDescriptor,
+        _encoder: &mut wgpu::CommandEncoder,
+        resources: &mut CallbackResources,
+    ) -> Vec<wgpu::CommandBuffer> {
+        if let Some(core) = resources.get_mut::<Core>() {
+            core.prepare_view(device, queue, screen, &self.view, 1.0);
+            if let Some(upload) = &self.upload {
+                core.upload_mask(device, queue, self.view.params.view_key, self.view.params.doc_size, upload);
+            }
+            core.write_tint(queue, self.view.params.view_key, self.tint);
+        }
+        Vec::new()
+    }
+
+    fn paint(&self, info: egui::PaintCallbackInfo, pass: &mut wgpu::RenderPass<'static>, resources: &CallbackResources) {
+        if let Some(core) = resources.get::<Core>() {
+            core.paint_mask(&info, pass, &self.view);
         }
     }
 }

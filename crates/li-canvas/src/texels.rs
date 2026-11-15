@@ -1,5 +1,5 @@
 //! CPU composite pixels to canvas texels: premultiplied RGBA8 and RGBA16F (and back, for readback).
-use crate::{FORMAT, FORMAT_HIGH, wgpu};
+use crate::{FORMAT, FORMAT_HIGH, MASK_FORMAT, wgpu};
 
 /// Straight-alpha f32 RGBA (sRGB-encoded) → premultiplied RGBA8, split across threads on native.
 pub fn premultiply_rgba8(px: &[[f32; 4]]) -> Vec<u8> {
@@ -19,7 +19,13 @@ pub fn premultiply_rgba16f(px: &[[f32; 4]]) -> Vec<u8> {
 
 /// Bytes per texel of a canvas texture format.
 pub fn texel_bytes(format: wgpu::TextureFormat) -> u64 {
-    if format == FORMAT_HIGH { 8 } else { 4 }
+    if format == FORMAT_HIGH {
+        8
+    } else if format == MASK_FORMAT {
+        1
+    } else {
+        4
+    }
 }
 
 /// Straight-alpha f32 RGBA → premultiplied texels of `format`.

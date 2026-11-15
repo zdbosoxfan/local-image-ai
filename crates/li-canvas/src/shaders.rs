@@ -227,6 +227,17 @@ fn vs_move(@builtin(vertex_index) vi: u32) -> VOut {
 fn fs_move(in: VOut) -> @location(0) vec4<f32> {
     return display_color(textureLoad(tex, vec2<i32>(in.pos.xy), 0), in.pos.xy);
 }
+
+// The selection-mask pipeline binds its own group 2 (no display LUT): the tint, straight-alpha sRGB.
+@group(2) @binding(1) var<uniform> tint: vec4<f32>;
+
+// An R8 coverage tile drawn as the tint over what is already on screen, premultiplied.
+@fragment
+fn fs_mask(in: VOut) -> @location(0) vec4<f32> {
+    let a = sample_tile(in.pos.xy).r * tint.a;
+    let rgb = select(tint.rgb, srgb_to_linear3(tint.rgb), view.d.w > 0.5);
+    return vec4(rgb * a, a);
+}
 "#;
 
 pub const MIP_WGSL: &str = r#"
