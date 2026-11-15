@@ -40,7 +40,7 @@ fn every_shipped_file_has_a_licence_verdict() {
 }
 
 /// The owner's decisions (2026-11-14): Krea 2 cleared under US$1M revenue, FLUX.3 Klein under
-/// US$5M, FLUX.2 Klein 9B and FLUX.2 dev owner-accepted, anything unrecognised unreviewed.
+/// US$5M, FLUX.2 Klein 9B and FLUX.2 dev owner-accepted, anything unreviewed not cleared.
 #[test]
 fn verdicts_follow_the_owner_licence_decisions() {
     let owner = ClientUse::OwnerAccepted { adr: "ADR-2026-11-14 s2(d)".into() };
@@ -55,16 +55,22 @@ fn verdicts_follow_the_owner_licence_decisions() {
     let other = FileSpec { role: Role::Upscaler, sha256: "0".repeat(64), ..pinned("bsrgan-4x", "default", 0) };
     assert_eq!(client_use(&other), ClientUse::Unreviewed);
 
+    // self-installed official releases, by their published file names
     let installed = |name: &str| client_use(&named(Role::Unet, name));
     assert_eq!(installed("krea2_turbo_bf16.safetensors"), ClientUse::ClearedUnder { revenue_usd: 1_000_000 });
-    assert_eq!(installed("flux3_klein_base_bf16.safetensors"), ClientUse::ClearedUnder { revenue_usd: 5_000_000 });
+    assert_eq!(client_use(&named(Role::Lora, "krea2_style_reference.safetensors")), ClientUse::ClearedUnder { revenue_usd: 1_000_000 });
+    assert_eq!(installed("flux3-image-klein-base-bf16.safetensors"), ClientUse::ClearedUnder { revenue_usd: 5_000_000 });
     assert_eq!(installed("flux2_dev_fp8mixed.safetensors"), owner);
     assert_eq!(installed("flux-2-klein-9b-nvfp4.safetensors"), owner);
     assert_eq!(installed("flux-2-klein-base-4b-fp8.safetensors"), ClientUse::Cleared);
     assert_eq!(installed("moss_image_sft_bf16.safetensors"), ClientUse::Cleared);
     assert_eq!(installed("qwen_image_edit_bf16.safetensors"), ClientUse::Cleared);
-    // strictest record wins when a name matches two variants
-    assert_eq!(installed("flux-2-klein-4b-9b-merge.safetensors"), owner);
+    // fine-tunes and merges named like a known family are not the reviewed release
+    assert_eq!(installed("flux-2-klein-4b-9b-merge.safetensors"), ClientUse::Unreviewed);
+    assert_eq!(installed("flux-2-klein-base-4b-photoreal.safetensors"), ClientUse::Unreviewed);
+    assert_eq!(installed("flux3_klein_finetune_v2.safetensors"), ClientUse::Unreviewed);
+    assert_eq!(installed("moss_image_someones_merge.safetensors"), ClientUse::Unreviewed);
+    assert_eq!(installed("krea2_turbo_someones_finetune.safetensors"), ClientUse::Unreviewed);
     // shown and runnable, but not cleared for client work
     assert_eq!(installed("my_photoreal_merge_v3.safetensors"), ClientUse::Unreviewed);
     assert_eq!(installed("sd_xl_base_1.0.safetensors"), ClientUse::Unreviewed);
