@@ -78,7 +78,7 @@ fn flatten_keeps_every_pixel_outside_the_result_masks_byte_identical() {
         assert_eq!(out.meta, original.meta);
 
         let covered = |x: i32, y: i32| {
-            doc.layers().iter().any(|l| {
+            doc.layers().iter().filter(|l| l.visible && l.opacity > 0.0).any(|l| {
                 let r = l.rect;
                 (r.x0..r.x1).contains(&x) && (r.y0..r.y1).contains(&y) && l.mask.get((x - r.x0) as usize, (y - r.y0) as usize) != 0
             })
