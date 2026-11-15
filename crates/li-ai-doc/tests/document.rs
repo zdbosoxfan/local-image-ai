@@ -195,6 +195,32 @@ fn try_again_adds_a_candidate_on_the_same_mask_and_undo_takes_it_back() {
 }
 
 #[test]
+fn a_job_sees_every_visible_layer_except_the_one_its_result_joins() {
+    let original = base(16, 8, ChannelLayout::Rgb, SampleType::U8);
+    let mut doc = Document::open(original.clone(), CAP).expect("supported base");
+    let add = |doc: &mut Document, at: (usize, usize, Mask), seed: u32| {
+        doc.clear_mask();
+        paint(doc, at);
+        let job = doc.start_job(JobKind::Edit).expect("mask painted");
+        let r = job.rect();
+        doc.attach_result(job, patch(r.width(), r.height(), seed), json!({})).expect("patch fits")
+    };
+    add(&mut doc, rect(0, 0, 8, 8), 1);
+    let top = add(&mut doc, rect(8, 0, 8, 8), 2);
+    let full = doc.flatten();
+
+    // Both a retry and a fresh job on the same selection join the right-hand layer.
+    let fresh = doc.start_job(JobKind::Edit).expect("mask painted");
+    for job in [doc.retry_job(top).expect("layer exists"), fresh] {
+        let flat = doc.flatten_for(&job);
+        for (x, y) in [(3, 4), (12, 4)] {
+            let expected = if x < 8 { &full } else { &original };
+            assert_eq!(flat.get(x, y, 0), expected.get(x, y, 0), "pixel {x},{y}");
+        }
+    }
+}
+
+#[test]
 fn a_retry_finishing_after_its_layer_was_discarded_becomes_a_new_layer() {
     let mut doc = Document::open(base(16, 16, ChannelLayout::Rgb, SampleType::U8), CAP).expect("supported base");
     paint(&mut doc, rect(4, 4, 5, 5));
