@@ -104,6 +104,7 @@ pub struct RegionCandidates {
     mask: GrayImage,
 }
 
+/// One Klein sample for a region, blended into its crop.
 pub struct Candidate {
     pub seed: u64,
     pub score: imaging::CandidateScore,

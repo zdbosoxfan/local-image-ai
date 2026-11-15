@@ -46,6 +46,15 @@ All notable changes to Local Image are recorded here. The format follows
 
 ### Changed
 
+- AI Remove (FLUX.2 Klein) gives cleaner fills. The blend now fully corrects colour drift in
+  rectangular and lasso selections and no longer pulls the object's colour in where a selection
+  touches the picture's edge; a dark speck on the selection edge no longer tints the fill. The
+  selection grows by a margin (0.4% of the long side, at least 6 px) and, with Include shadow (on
+  by default), into the object's cast shadow; `ai.remove` takes `includeShadow` and `margin` and
+  reports the repaired area. Fills generated below full resolution get the photo's grain back.
+  Klein makes three candidates by default (`candidates`, 1-4), keeps the best-scoring one and adds
+  the others as hidden layers; each extra candidate costs one more generation.
+
 - The on-device background-removal models changed so their masks can be used for client work: Fast
   is now InSPyReNet (395 MB) and Better Quality is the new BiRefNet lite (224 MB), both MIT
   licensed. BRIA RMBG-1.4, whose licence is non-commercial, is removed and its file is no longer
