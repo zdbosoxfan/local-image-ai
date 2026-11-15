@@ -4348,6 +4348,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_kittest",
+ "image",
  "li-ai",
  "li-ai-doc",
  "li-canvas",
