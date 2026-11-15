@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use li_ai_doc::{JobKind, Mask};
 use lightcraft_tiff::{ByteOrder, IfdBuilder, ImageData, TiffWriter, Value, tags};
 use local_image_ai::app::AppState;
+use local_image_ai::io::autosave::Autosave;
 use local_image_ai::io::{self, SaveMode};
 use local_image_ai::settings::Settings;
 use photocraft_codecs::{ChannelLayout, EncodeOptions, Format, Image, Metadata, SampleType};
@@ -160,5 +161,47 @@ fn raw_files_are_refused_with_a_pointer_to_capture_one() {
         let error = io::open(&path).unwrap_err().to_string();
         assert!(error.contains("Capture One"), "{}: {error}", path.display());
     }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_crashed_session_restores_its_documents_and_a_closed_one_leaves_nothing() {
+    let dir = temp_dir("autosave");
+    let root = dir.join("autosave");
+    let original = dir.join("patio.png");
+    let base = Image::from_u16(32, 24, ChannelLayout::Rgb, &gradient(32, 24)).unwrap();
+    std::fs::write(&original, photocraft_codecs::encode(&base, Format::Png, &EncodeOptions::default()).unwrap()).unwrap();
+    let mut state = AppState::new(Settings::default());
+    open_with_result(&mut state, &original, (3, 5), JobKind::Remove);
+    {
+        let doc = &mut state.doc_mut().unwrap().doc;
+        let layer = &doc.layers()[0];
+        let job = doc.retry_job(layer.id).unwrap();
+        let (w, h) = (job.rect().width(), job.rect().height());
+        let id =
+            doc.attach_result(job, Image::from_u16(w, h, ChannelLayout::Rgba, &vec![9_000; (w * h * 4) as usize]).unwrap(), serde_json::Value::Null).unwrap();
+        doc.pick_candidate(id, 0).unwrap();
+        doc.set_opacity(id, 0.5).unwrap();
+    }
+    state.add_doc("generated.png".into(), None, Image::from_u8(8, 8, ChannelLayout::Rgb, vec![50; 192]).unwrap()).unwrap();
+
+    let mut crashed = Autosave::start_in(&root).unwrap();
+    crashed.write(&state.docs).unwrap();
+    assert_eq!(Autosave::start_in(&root).unwrap().found(), 0, "a running session is not offered");
+    drop(crashed);
+
+    let mut next = Autosave::start_in(&root).unwrap();
+    assert_eq!(next.found(), 2);
+    let mut restored = AppState::new(Settings::default());
+    next.restore(&mut restored).unwrap();
+    assert_eq!(restored.docs.len(), 2);
+    for (was, now) in state.docs.iter().zip(&restored.docs) {
+        assert_eq!((&was.name, &was.path), (&now.name, &now.path));
+        assert_eq!(was.doc.flatten().data(), now.doc.flatten().data());
+        let summary = |d: &li_ai_doc::Document| d.layers().iter().map(|l| (l.kind, l.rect, l.candidates.len(), l.picked, l.opacity)).collect::<Vec<_>>();
+        assert_eq!(summary(&was.doc), summary(&now.doc));
+    }
+    next.close().unwrap();
+    assert_eq!(Autosave::start_in(&root).unwrap().found(), 0, "restored and closed sessions are gone");
     std::fs::remove_dir_all(dir).unwrap();
 }

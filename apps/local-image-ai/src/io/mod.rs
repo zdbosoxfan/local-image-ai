@@ -5,6 +5,7 @@
 //! layout and bit depth, in the format it was opened from. Only masked pixels differ from the
 //! opened image, except in JPEG, where re-encoding is lossy everywhere.
 
+pub mod autosave;
 mod metadata;
 
 use std::ffi::OsStr;
