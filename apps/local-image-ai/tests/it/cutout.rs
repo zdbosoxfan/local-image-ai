@@ -94,6 +94,33 @@ fn a_transparent_cutout_is_a_new_image_at_the_photos_depth_with_the_matte_as_alp
 }
 
 #[test]
+fn a_mask_is_a_new_grey_image_of_the_coverage_without_the_photos_profile_or_metadata() {
+    let cut = cut_out(&photo(), matte(), &settings(Output::Mask, false), &JobControl::new()).unwrap();
+    assert_eq!((cut.layout(), cut.sample_type(), cut.dimensions()), (ChannelLayout::Rgb, SampleType::U16, (W, H)));
+    assert_eq!((&cut.icc, &cut.meta), (&None, &Metadata::default()));
+    assert_eq!(pixel(&cut, 0, 2), [1.0; 3]);
+    assert_eq!(pixel(&cut, W - 1, 2), [0.0; 3]);
+    for v in pixel(&cut, EDGE, 2) {
+        assert!((v - 128.0 / 255.0).abs() < 1e-4, "edge coverage {v}");
+    }
+}
+
+#[test]
+fn a_blur_background_spreads_the_photo_behind_the_subject_and_zero_blur_keeps_it() {
+    let base = photo();
+    // Just outside the edge, where a blur pulls in the red subject.
+    let red_behind = |blur| {
+        let settings = Cutout { blur, ..settings(Output::Blur, false) };
+        let patch = cut_out(&base, matte(), &settings, &JobControl::new()).unwrap();
+        assert_eq!(pixel(&patch, 0, 4), [0.0; 4], "the solid subject shows the photo through the patch");
+        pixel(&patch, EDGE + 1, 4)[0]
+    };
+    let photo_red = pixel(&base, EDGE + 1, 4)[0];
+    assert!((red_behind(0.0) - photo_red).abs() < 1e-4);
+    assert!(red_behind(2.0) > photo_red + 0.1, "blurred red {}, photo {photo_red}", red_behind(2.0));
+}
+
+#[test]
 fn colour_decontaminate_takes_the_old_background_out_of_the_edge() {
     let base = photo();
     let green_at_edge = |decontaminate| {
