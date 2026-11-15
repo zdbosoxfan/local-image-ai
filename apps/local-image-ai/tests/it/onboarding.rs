@@ -110,6 +110,27 @@ fn the_settings_window_saves_each_change_and_rejects_an_address_it_cannot_read()
     });
 }
 
+#[test]
+fn the_model_folder_must_be_an_absolute_path() {
+    let (store, held) = local_image_store(json!({"model_directory": "/srv/models"}));
+    with_store_backend(store, || {
+        let mut h = Harness::new_ui_state(|ui, s: &mut Settings| settings::show(ui.ctx(), s), Settings::load_from(&scratch_file("folder")));
+        li_ui_kit::fonts::install_editor(&h.ctx);
+        settings::open(&h.ctx);
+        h.run();
+        for typed in ["~/models", "models"] {
+            h.get_by_label("Model folder").focus();
+            h.run();
+            h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+            h.get_by_label("Model folder").type_text(typed);
+            h.key_press(Key::Enter);
+            h.run();
+            assert_eq!(held.lock().unwrap()["model_directory"], "/srv/models", "{typed} is refused");
+        }
+        assert!(h.query_by_label("Enter the full path of the folder, starting with /").is_some());
+    });
+}
+
 fn app() -> Harness<'static, App> {
     let mut h = Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(|cc| App::new(cc));
     h.run();
@@ -131,6 +152,22 @@ fn the_start_screen_picks_a_task_and_can_continue_without_comfyui() {
         h.run();
         assert_eq!(held.lock().unwrap()["setup_mode"], "discover");
         assert!(h.query_by_label("Terminal - official manual install").is_some());
+    });
+}
+
+#[test]
+fn the_address_on_the_start_screen_and_in_settings_are_separate_fields() {
+    let (store, _) = local_image_store(json!({}));
+    with_store_backend(store, || {
+        let mut h = app();
+        h.get_by_label("Change").click();
+        h.run();
+        assert_eq!(h.get_all_by_label("Address").count(), 2);
+        h.get_all_by_label("Address").nth(1).unwrap().focus();
+        h.run();
+        h.get_all_by_label("Address").nth(1).unwrap().type_text("10.1.2.3:9");
+        h.run();
+        assert_eq!(h.get_all_by_label("Address").next().unwrap().value().as_deref(), Some("http://127.0.0.1:8188"));
     });
 }
 
@@ -163,13 +200,14 @@ fn tool_keys_pick_only_the_tools_the_job_offers() {
         assert_eq!(press(&mut h, Modifiers::NONE, Key::M), ToolKind::Rectangle);
         assert_eq!(press(&mut h, Modifiers::NONE, Key::W), ToolKind::SmartSelect);
         assert_eq!(press(&mut h, Modifiers::NONE, Key::B), ToolKind::Brush);
+        assert_eq!(press(&mut h, Modifiers::ALT, Key::L), ToolKind::Brush, "Alt is held to subtract, not to switch tools");
         h.state_mut().state.job = JobKind::Cutout;
         assert_eq!(press(&mut h, Modifiers::NONE, Key::L), ToolKind::Brush, "Cutout has no selection tools");
     });
 }
 
 #[test]
-fn escape_clears_the_selection_undo_restores_it_and_enter_runs_the_job() {
+fn escape_clears_the_selection_and_undo_restores_it() {
     let (store, _) = local_image_store(json!({}));
     with_store_backend(store, || {
         let mut h = app();
@@ -185,10 +223,6 @@ fn escape_clears_the_selection_undo_restores_it_and_enter_runs_the_job() {
         h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
         h.run();
         assert!(painted(&h));
-        h.key_press(Key::Enter);
-        h.run();
-        let last = h.state().state.last.as_ref().expect("Enter starts the active job");
-        assert_eq!(last.label, "Remove");
     });
 }
 

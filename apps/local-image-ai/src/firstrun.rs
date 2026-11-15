@@ -137,7 +137,7 @@ fn engine_panel(ui: &mut egui::Ui, state: &mut AppState) {
     });
     let mut result = None;
     if comfy_up(engine) {
-        result = settings::comfy_address(ui, &mut state.settings);
+        result = settings::comfy_address(ui, screen_id(), &mut state.settings);
     } else if state.settings.ai.setup_mode == WITHOUT_COMFY {
         ui.label(RichText::new(tl!("Without ComfyUI, Remove (Quick Heal and LaMa) and Cut out work. Generate, Edit and Upscale need it.")).color(t.text_faint));
         if ui.link(RichText::new(tl!("Set up ComfyUI")).color(t.accent_text)).clicked() {
@@ -175,7 +175,7 @@ fn setup_steps(ui: &mut egui::Ui, settings: &mut Settings) -> Option<anyhow::Res
     if ui.link(RichText::new(tl!("Full guide, with the NVIDIA PyTorch step")).color(t.accent_text)).clicked() {
         ui.ctx().open_url(egui::OpenUrl::new_tab(INSTALL_GUIDE));
     }
-    let mut result = settings::comfy_address(ui, settings);
+    let mut result = settings::comfy_address(ui, screen_id(), settings);
     if let Some(chosen) = lan_search(ui, settings) {
         result = Some(chosen);
     }

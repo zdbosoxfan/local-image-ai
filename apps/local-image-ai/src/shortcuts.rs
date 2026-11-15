@@ -47,7 +47,8 @@ pub fn handle(ctx: &egui::Context, app: &mut App) {
         sheet(ctx, app.state.settings.save);
         return;
     }
-    // While a text field has focus, letters, Enter and undo belong to it.
+    // While a widget has focus, letters, Enter and undo belong to it. Enter runs a job from that
+    // job's own options bar, which knows whether it can run.
     if ctx.egui_wants_keyboard_input() {
         return;
     }
@@ -64,12 +65,12 @@ pub fn handle(ctx: &egui::Context, app: &mut App) {
             open.doc.clear_mask();
         }
     }
-    if pressed(Modifiers::NONE, Key::Enter) {
-        app.state.run_requested = true;
-    }
     let offered = app.jobs.get_mut(app.state.job).tools();
     let lasso_mode = if app.state.tools.active == ToolKind::Lasso { ToolKind::Polygon } else { ToolKind::Lasso };
-    let picked = if pressed(Modifiers::SHIFT, Key::L) {
+    // Alt is held to subtract while painting, and a plain key also matches with Alt held.
+    let picked = if ctx.input(|i| i.modifiers.alt) {
+        None
+    } else if pressed(Modifiers::SHIFT, Key::L) {
         Some(lasso_mode)
     } else {
         [(Key::B, ToolKind::Brush), (Key::L, ToolKind::Lasso), (Key::M, ToolKind::Rectangle), (Key::W, ToolKind::SmartSelect)]

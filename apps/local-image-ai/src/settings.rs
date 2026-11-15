@@ -101,7 +101,7 @@ pub fn show(ctx: &egui::Context, settings: &mut Settings) {
         if let Some(changed) = model_folder(ui, settings) {
             result = Some(changed);
         }
-        if let Some(changed) = comfy_address(ui, settings) {
+        if let Some(changed) = comfy_address(ui, window_id(), settings) {
             result = Some(changed);
         }
         problem(ui, window_id(), result);
@@ -123,19 +123,24 @@ pub(crate) fn problem(ui: &mut egui::Ui, scope: Id, result: Option<anyhow::Resul
 /// The shared model folder; `Some` once an edit was applied or failed to save.
 fn model_folder(ui: &mut egui::Ui, settings: &mut Settings) -> Option<anyhow::Result<()>> {
     let current = settings.ai.model_dir().display().to_string();
-    let folder = edited_text(ui, "model-folder", tl!("Model folder"), &current, "~/models")?;
+    let folder = edited_text(ui, window_id().with("model-folder"), tl!("Model folder"), &current, "/home/you/models")?;
     let folder = folder.trim().to_owned();
     if folder.is_empty() || folder == current {
         return None;
+    }
+    // Both apps download into and read from this folder; a relative path (or `~`, which is not
+    // expanded) would point somewhere under whatever directory the app started in.
+    if !Path::new(&folder).is_absolute() {
+        return Some(Err(anyhow::anyhow!("{}", tl!("Enter the full path of the folder, starting with /"))));
     }
     Some(settings.update_ai(|ai| ai.model_directory = folder))
 }
 
 /// The shared ComfyUI address, shown as `http://host:port`; `Some` once an edit was applied or
-/// rejected.
-pub(crate) fn comfy_address(ui: &mut egui::Ui, settings: &mut Settings) -> Option<anyhow::Result<()>> {
+/// rejected. `scope` keeps this field apart from the same field drawn elsewhere at the same time.
+pub(crate) fn comfy_address(ui: &mut egui::Ui, scope: Id, settings: &mut Settings) -> Option<anyhow::Result<()>> {
     let current = format!("http://{}", settings.ai.host());
-    let edited = edited_text(ui, "comfy-address", tl!("Address"), &current, "http://127.0.0.1:8188")?;
+    let edited = edited_text(ui, scope.with("comfy-address"), tl!("Address"), &current, "http://127.0.0.1:8188")?;
     if edited.trim() == current {
         return None;
     }
@@ -150,8 +155,7 @@ pub(crate) fn comfy_address(ui: &mut egui::Ui, settings: &mut Settings) -> Optio
 
 /// A labelled one-line field that shows `current` until edited and returns the text when the
 /// user presses Enter or leaves the field.
-fn edited_text(ui: &mut egui::Ui, id: &str, label: &str, current: &str, hint: &str) -> Option<String> {
-    let id = window_id().with(id);
+fn edited_text(ui: &mut egui::Ui, id: Id, label: &str, current: &str, hint: &str) -> Option<String> {
     let t = Tokens::get(ui.ctx());
     ui.horizontal(|ui| {
         let label = ui.label(RichText::new(label).color(t.text_faint));
