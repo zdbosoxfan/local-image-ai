@@ -44,7 +44,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, jobs: &mut Jobs, _shell: &m
     });
     egui::Panel::right("inspector").show(ui, |ui| job.inspector(ui, state));
     let canvas_fill = Tokens::get(ui.ctx()).canvas;
-    egui::CentralPanel::default().frame(egui::Frame::NONE.fill(canvas_fill)).show(ui, |ui| canvas(ui, state, tools));
+    egui::CentralPanel::default().frame(egui::Frame::NONE.fill(canvas_fill)).show(ui, |ui| match state.job {
+        JobKind::Generate => jobs.generate.workspace(ui, state),
+        _ => canvas(ui, state, tools),
+    });
     state.models.show(ui.ctx());
 }
 
