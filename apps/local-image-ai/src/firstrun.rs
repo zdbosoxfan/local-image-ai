@@ -1,6 +1,7 @@
 //! The start screen shown while no image is open: pick a task, see whether ComfyUI answers and how
 //! to set it up, and what this machine has for the models (GPU memory, RAM, model folder).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Once, OnceLock};
 
@@ -98,33 +99,33 @@ fn tasks(ui: &mut egui::Ui, state: &mut AppState, jobs: &mut Jobs) -> Option<Sta
     asked
 }
 
-/// Each task's files, each with whether it is in the model folder.
-type OnDisk = Arc<Vec<(JobKind, Vec<(FileSpec, bool)>)>>;
-
-/// The tasks' files and which are on disk, read again only when that can have changed: when the
-/// start page opens (back from the model library, say), the model folder moves or a download
-/// installs files. The folder can be on a NAS, so it is not read every frame.
-fn on_disk(ctx: &egui::Context, jobs: &mut Jobs, model_dir: &Path) -> OnDisk {
+/// Each task's files, each with whether it is in the model folder. The files follow each task's
+/// current choice (a Cutout tier, say), so they are listed every frame; whether one is on disk is
+/// read once and kept until that can have changed: when the start page opens (back from the model
+/// library, say), the model folder moves or a download installs files. The folder can be on a NAS,
+/// so it is not read every frame.
+fn on_disk(ctx: &egui::Context, jobs: &mut Jobs, model_dir: &Path) -> Vec<(JobKind, Vec<(FileSpec, bool)>)> {
     #[derive(Clone)]
     struct Read {
         frame: u64,
         model_dir: PathBuf,
         installs: u64,
-        tasks: OnDisk,
+        present: Arc<HashMap<PathBuf, bool>>,
     }
     let id = screen_id().with("on-disk");
     let (frame, installs) = (ctx.cumulative_frame_nr(), crate::models::installs());
     let kept = ctx.data(|d| d.get_temp::<Read>(id)).filter(|r| frame <= r.frame + 1 && r.model_dir == model_dir && r.installs == installs);
-    let mut read = kept.unwrap_or_else(|| {
-        let present = |file: FileSpec| {
-            let on_disk = li_ai::download::target_path(model_dir, &file).exists();
-            (file, on_disk)
+    let mut read = kept.unwrap_or_else(|| Read { frame, model_dir: model_dir.to_owned(), installs, present: Arc::default() });
+    let mut present = |file: FileSpec| {
+        let path = li_ai::download::target_path(model_dir, &file);
+        let on_disk = match read.present.get(&path) {
+            Some(&on_disk) => on_disk,
+            None => *Arc::make_mut(&mut read.present).entry(path).or_insert_with_key(|path| path.exists()),
         };
-        let tasks = JobKind::ALL.iter().map(|&kind| (kind, jobs.get_mut(kind).files().into_iter().map(present).collect())).collect();
-        Read { frame, model_dir: model_dir.to_owned(), installs, tasks: Arc::new(tasks) }
-    });
+        (file, on_disk)
+    };
+    let tasks = JobKind::ALL.iter().map(|&kind| (kind, jobs.get_mut(kind).files().into_iter().map(&mut present).collect())).collect();
     read.frame = frame;
-    let tasks = Arc::clone(&read.tasks);
     ctx.data_mut(|d| d.insert_temp(id, read));
     tasks
 }

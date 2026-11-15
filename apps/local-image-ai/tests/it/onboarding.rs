@@ -10,7 +10,8 @@ use egui_kittest::kittest::Queryable;
 use li_ai::settings::{StoreBackend, with_store_backend};
 use local_image_ai::App;
 use local_image_ai::io::SaveMode;
-use local_image_ai::jobs::JobKind;
+use local_image_ai::jobs::cutout::{Cutout, Tier};
+use local_image_ai::jobs::{Job, JobKind};
 use local_image_ai::settings::{self, Settings};
 use local_image_ai::tools::ToolKind;
 use photocraft_codecs::{ChannelLayout, Image};
@@ -307,6 +308,28 @@ fn the_start_page_reads_the_model_folder_when_it_opens_not_every_frame() {
         h.state_mut().state.docs.clear();
         h.run_steps(2);
         assert!(h.query_by_label("Not downloaded").is_none() && h.query_by_label("Present").is_some(), "reopening the page reads the folder");
+    });
+    std::fs::remove_dir_all(models).unwrap();
+}
+
+#[test]
+fn the_start_page_follows_the_cutout_tier_picked_while_it_is_open() {
+    let models = scratch_file("tiers").parent().unwrap().to_owned();
+    let (store, _) = local_image_store(json!({ "model_directory": models.display().to_string() }));
+    with_store_backend(store, || {
+        for file in Cutout::default().files() {
+            let path = li_ai::download::target_path(&models, &file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"synthetic").unwrap();
+        }
+        let mut h = app();
+        h.state_mut().state.job = JobKind::Cutout;
+        h.run_steps(2);
+        assert!(h.query_by_label("Not downloaded").is_none(), "the Fast tier's files are in the folder");
+
+        h.state_mut().jobs.cutout.tier = Tier::Better;
+        h.run_steps(2);
+        assert!(h.query_by_label("Not downloaded").is_some(), "the Better tier's files are not, and the page shows the tier now picked");
     });
     std::fs::remove_dir_all(models).unwrap();
 }
