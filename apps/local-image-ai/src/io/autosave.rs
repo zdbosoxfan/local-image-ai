@@ -76,8 +76,9 @@ impl Autosave {
         let mut found = Vec::new();
         for entry in std::fs::read_dir(root)? {
             let dir = entry?.path();
-            // A lock that can be taken has no living owner; it is let go again at once.
-            if !dir.is_dir() || File::open(dir.join(LOCK)).is_ok_and(|lock| lock.try_lock().is_err()) {
+            // A lock that can be taken has no living owner; it is let go again at once. A folder
+            // with no lock file yet belongs to a session that is still starting.
+            if !dir.is_dir() || !File::open(dir.join(LOCK)).is_ok_and(|lock| lock.try_lock().is_ok()) {
                 continue;
             }
             if manifests(&dir).is_empty() {

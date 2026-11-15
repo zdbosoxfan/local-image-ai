@@ -293,3 +293,16 @@ fn the_app_offers_a_crashed_session_back_and_restores_or_discards_it() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[test]
+fn a_session_folder_still_being_created_is_left_alone() {
+    let dir = temp_dir("autosave-young");
+    let root = dir.join("autosave");
+    // Another start between creating its folder and its lock file.
+    let young = root.join("1-1");
+    std::fs::create_dir_all(&young).unwrap();
+    std::fs::write(young.join("doc-0.json"), "{}").unwrap();
+    assert_eq!(Autosave::start_in(&root).unwrap().found(), 0);
+    assert!(young.exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
