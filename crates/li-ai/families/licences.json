@@ -54,6 +54,16 @@
     "rawdenoise-nind": "gpl-3.0",
     "denoise-nind": "gpl-3.0"
   },
+  "lora_bases": [
+    { "arch": "krea2", "licence": "krea-2-community" },
+    { "arch": "flux3-klein", "licence": "flux-kommunity-1.0" },
+    { "arch": "flux2", "licence": "flux-non-commercial-2.1" },
+    { "arch": "flux2-klein", "variant": "4b", "licence": "apache-2.0" },
+    { "arch": "flux2-klein", "variant": "9b", "licence": "flux-non-commercial-2.1" },
+    { "arch": "moss-image", "licence": "apache-2.0" },
+    { "arch": "qwen-edit", "licence": "apache-2.0" },
+    { "arch": "ernie", "licence": "apache-2.0" }
+  ],
   "official": [
     {
       "licence": "krea-2-community",

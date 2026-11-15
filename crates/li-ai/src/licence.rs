@@ -3,14 +3,18 @@
 //! built-in profiles' presets and components decide it. Only built-in data counts: a downloaded or
 //! user-edited profile can never clear a file. Main weights count only as a pinned file or an
 //! official file name; a fine-tune or merge named like a known family is unreviewed, since its
-//! name cannot show what it was trained on or merged with. A run is as open as its strictest file.
+//! name cannot show what it was trained on or merged with. A LoRA with no record of its own takes
+//! the verdict of the base detection names for it (`lora_bases`). A run is as open as its
+//! strictest file.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use serde::Deserialize;
 
+use crate::arch::FileKind;
 use crate::family::{FileSpec, Registry, Role};
+use crate::identify::Identity;
 
 /// The client-work verdict for a file.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -61,6 +65,16 @@ struct Table {
     on_device: BTreeMap<String, String>,
     /// File names published in an official release, for files Local Image does not pin.
     official: Vec<Official>,
+    /// Base architectures (`crate::identify` ids) whose LoRAs take the base's licence.
+    lora_bases: Vec<LoraBase>,
+}
+
+#[derive(Deserialize)]
+struct LoraBase {
+    arch: String,
+    /// The base's size or variant when the licence depends on it (`4b`, `9b`).
+    variant: Option<String>,
+    licence: String,
 }
 
 #[derive(Deserialize)]
@@ -89,18 +103,35 @@ fn index() -> &'static Index {
 }
 
 /// The licence records that cover `file`, matched by name (and by SHA-256 against pinned files
-/// when `file` has one). Empty when the file is unreviewed.
-pub fn licences(file: &FileSpec) -> Vec<&'static Licence> {
+/// when `file` has one), or for a LoRA with none, its base's from `detected`. Empty when the file
+/// is unreviewed.
+pub fn licences(file: &FileSpec, detected: Option<&Identity>) -> Vec<&'static Licence> {
     let ix = index();
     let mut ids = licence_ids(ix, file);
+    if ids.is_empty()
+        && let Some(base) = detected.filter(|d| d.kind == FileKind::Lora)
+    {
+        ids = base_licence_ids(ix, base);
+    }
     ids.sort_unstable();
     ids.dedup();
     ids.into_iter().filter_map(|id| ix.table.licences.get(id)).collect()
 }
 
 /// The verdict for `file`: its strictest licence record, or [`ClientUse::Unreviewed`].
-pub fn client_use(file: &FileSpec) -> ClientUse {
-    licences(file).into_iter().map(|l| &l.verdict).max_by_key(|v| v.strictness()).cloned().unwrap_or(ClientUse::Unreviewed)
+pub fn client_use(file: &FileSpec, detected: Option<&Identity>) -> ClientUse {
+    licences(file, detected).into_iter().map(|l| &l.verdict).max_by_key(|v| v.strictness()).cloned().unwrap_or(ClientUse::Unreviewed)
+}
+
+/// A base of unknown size matches every size, so the strictest applies.
+fn base_licence_ids<'a>(ix: &'a Index, base: &Identity) -> Vec<&'a str> {
+    let Some(arch) = base.arch.as_deref() else { return Vec::new() };
+    ix.table
+        .lora_bases
+        .iter()
+        .filter(|b| b.arch == arch && (b.variant.is_none() || base.variant.is_none() || b.variant == base.variant))
+        .map(|b| b.licence.as_str())
+        .collect()
 }
 
 fn licence_ids<'a>(ix: &'a Index, file: &FileSpec) -> Vec<&'a str> {
