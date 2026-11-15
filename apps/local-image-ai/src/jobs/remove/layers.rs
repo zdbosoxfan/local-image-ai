@@ -136,5 +136,6 @@ fn kind_label(kind: JobKind) -> &'static str {
         JobKind::QuickHeal => tl!("Quick Heal"),
         JobKind::Generate => tl!("Generate"),
         JobKind::Edit => tl!("Edit"),
+        JobKind::Cutout => tl!("Cutout"),
     }
 }

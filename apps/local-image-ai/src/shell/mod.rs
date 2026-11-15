@@ -67,7 +67,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     let ctx = ui.ctx().clone();
     let t = Tokens::get(&ctx);
     let mut action = None;
-    let App { state, jobs, shell } = app;
+    let App { state, jobs, shell, .. } = app;
 
     egui::Panel::top("title").show(ui, |ui| {
         egui::MenuBar::new().ui(ui, |ui| {

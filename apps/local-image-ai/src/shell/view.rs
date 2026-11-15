@@ -372,7 +372,7 @@ mod tests {
             fn pointer(&mut self, _response: &egui::Response, _camera: Camera, _doc: &mut Document) {
                 self.pointer += 1;
             }
-            fn overlay(&self, _painter: &egui::Painter, _camera: Camera, _doc: &Document) {
+            fn overlay(&mut self, _painter: &egui::Painter, _camera: Camera, _doc: &Document) {
                 self.overlay.set(self.overlay.get() + 1);
             }
         }

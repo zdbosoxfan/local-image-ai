@@ -387,11 +387,12 @@ fn kind_name(kind: JobKind) -> &'static str {
         JobKind::QuickHeal => "quick-heal",
         JobKind::Generate => "generate",
         JobKind::Edit => "edit",
+        JobKind::Cutout => "cutout",
     }
 }
 
 fn kind_from(name: &str) -> Option<JobKind> {
-    [JobKind::Remove, JobKind::QuickHeal, JobKind::Generate, JobKind::Edit].into_iter().find(|&k| kind_name(k) == name)
+    [JobKind::Remove, JobKind::QuickHeal, JobKind::Generate, JobKind::Edit, JobKind::Cutout].into_iter().find(|&k| kind_name(k) == name)
 }
 
 fn remove(path: &Path) -> anyhow::Result<()> {
