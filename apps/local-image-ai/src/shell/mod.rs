@@ -117,11 +117,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     let job = jobs.get_mut(state.job);
     egui::Panel::top("options").show(ui, |ui| ui.horizontal(|ui| job.options_bar(ui, state)));
     egui::Panel::bottom("status").show(ui, |ui| {
-        ui.horizontal(|ui| {
-            status::bar(ui, state);
+        // Both fill from the right edge: zoom outermost, the status bar's readings after it.
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if let Some(open) = state.doc() {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| zoom_controls(ui, shell.view.zoom(open), &mut action));
+                zoom_controls(ui, shell.view.zoom(open), &mut action);
             }
+            status::bar(ui, state);
         });
     });
     let tools = job.tools();

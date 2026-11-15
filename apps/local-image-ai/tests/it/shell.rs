@@ -1,5 +1,5 @@
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use local_image_ai::App;
 use local_image_ai::jobs::JobKind;
 
@@ -60,4 +60,12 @@ fn the_candidate_arrows_pick_between_results() {
     h.run();
     assert_eq!(top_layer(&h).picked, 0);
     h.get_by_label("Candidate 1 of 2");
+}
+
+#[test]
+fn the_zoom_controls_sit_right_of_the_status_readings() {
+    let h = app_with_result(1);
+    let readings = h.get_by_label_contains("GPU memory in use").accesskit_node().bounding_box().unwrap();
+    let zoom_out = h.get_by_label("Zoom out").accesskit_node().bounding_box().unwrap();
+    assert!(readings.x1 <= zoom_out.x0, "the readings ({}) run under the zoom controls ({})", readings.x1, zoom_out.x0);
 }
