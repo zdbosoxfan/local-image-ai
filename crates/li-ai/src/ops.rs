@@ -446,7 +446,8 @@ impl Ai {
             bail!("Paint over what you want to remove first.");
         }
         ctl.set_stage(Stage::Preparing);
-        let mask = imaging::grow_removal_mask(image, &mask, options.margin, options.include_shadow);
+        let object = mask;
+        let mask = imaging::grow_removal_mask(image, &object, options.margin, options.include_shadow);
         let local = |models_dir: &std::path::Path| {
             ctl.set_message("Loading on-device AI Remove");
             let model = li_seg::lama::shared(catalog::on_device_default(li_seg::Group::Remove), models_dir, &|| ctl.check())?;
@@ -460,7 +461,7 @@ impl Ai {
         let (image, regions) = match engine {
             RemoveEngine::Lama { models_dir } => local(models_dir)?,
             RemoveEngine::Auto { .. } | RemoveEngine::Klein => match self.inventory() {
-                Ok(info) => self.remove_klein(image, &mask, seed, options.candidates.clamp(1, 4), &info, ctl)?,
+                Ok(info) => self.remove_klein(image, &mask, &object, seed, options.candidates.clamp(1, 4), &info, ctl)?,
                 Err(_) if matches!(engine, RemoveEngine::Auto { .. }) => {
                     let RemoveEngine::Auto { models_dir } = engine else { unreachable!() };
                     local(models_dir)?
@@ -475,6 +476,7 @@ impl Ai {
         &self,
         image: &RgbFrame,
         mask: &GrayImage,
+        object: &GrayImage,
         seed: u64,
         candidates: u32,
         info: &ObjectInfo,
@@ -498,6 +500,11 @@ impl Ai {
             let highlighted = imaging::klein_highlight(&crop.to_rgb8(), in_crop);
             let png = imaging::encode_png(&highlighted)?;
             let crop_mask = imageops::crop_imm(&region_mask, b.x0, b.y0, b.width(), b.height()).to_image();
+            let crop_object = GrayImage::from_fn(b.width(), b.height(), |x, y| {
+                let (gx, gy) = (b.x0 + x, b.y0 + y);
+                let inside = gx >= region.x0 && gx < region.x1 && gy >= region.y0 && gy < region.y1;
+                Luma([if inside { object.get_pixel(gx, gy)[0] } else { 0 }])
+            });
             let mut options = Vec::with_capacity(candidates as usize);
             for k in 0..candidates as usize {
                 ctl.check()?;
@@ -524,7 +531,7 @@ impl Ai {
                 if bw.max(bh) > 2048 || (highlighted.width() as f64 / bw as f64) < 0.9 {
                     imaging::restore_grain(&mut blended, &crop_mask, candidate_seed);
                 }
-                let score = imaging::score_candidate(&crop, &blended, &crop_mask);
+                let score = imaging::score_candidate(&crop, &blended, &crop_mask, &crop_object);
                 options.push(Candidate { seed: candidate_seed, score, blended });
             }
             let picked = (0..options.len()).min_by(|&p, &q| options[p].score.total.total_cmp(&options[q].score.total)).unwrap_or(0);

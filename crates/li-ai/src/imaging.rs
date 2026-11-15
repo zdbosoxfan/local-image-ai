@@ -623,8 +623,10 @@ pub struct CandidateScore {
 }
 
 /// Scores a blended removal candidate against the original it replaces (both the same size as
-/// `mask`).
-pub fn score_candidate(original: &RgbFrame, blended: &RgbFrame, mask: &GrayImage) -> CandidateScore {
+/// `mask`). Seam and luminance are measured over `mask`, the repaired selection; the ghost only
+/// over `object`, the selection before it was grown, because the grown margin and shadow keep the
+/// surface's own texture, which a good fill continues.
+pub fn score_candidate(original: &RgbFrame, blended: &RgbFrame, mask: &GrayImage, object: &GrayImage) -> CandidateScore {
     let (w, h) = mask.dimensions();
     let Some(b) = bbox(mask, 0) else { return CandidateScore { seam: 0.0, luminance: 0.0, ghost: 0.0, total: 0.0 } };
     let win = b.expand(17, w, h);
@@ -661,7 +663,8 @@ pub fn score_candidate(original: &RgbFrame, blended: &RgbFrame, mask: &GrayImage
     };
     let (fo, ff) = (fine(&o), fine(&f));
     let (mut ab, mut aa, mut cc) = (0f64, 0f64, 0f64);
-    for (i, _) in selected.iter().enumerate().filter(|(_, s)| **s) {
+    let removed = |i: usize| object.get_pixel(win.x0 + (i % ww) as u32, win.y0 + (i / ww) as u32)[0] > 0;
+    for i in (0..ww * wh).filter(|&i| removed(i)) {
         ab += fo.data[i] * ff.data[i];
         aa += fo.data[i] * fo.data[i];
         cc += ff.data[i] * ff.data[i];
@@ -1093,12 +1096,33 @@ mod poisson_tests {
         let stripes = |x: usize| if (x / 4).is_multiple_of(2) { 0.8 } else { 0.2 };
         let original = RgbFrame::from_fn(w, h, |x, y| if selected(x, y) { [stripes(x); 3] } else { background.get(x, y) });
         let fill = |f: &dyn Fn(usize, usize) -> [f32; 3]| RgbFrame::from_fn(w, h, |x, y| if selected(x, y) { f(x, y) } else { background.get(x, y) });
-        let clean = score_candidate(&original, &background, &mask);
-        let ghost = score_candidate(&original, &fill(&|x, y| background.get(x, y).map(|v| v + 0.25 * (stripes(x) - 0.5))), &mask);
-        let cast = score_candidate(&original, &fill(&|x, y| background.get(x, y).map(|v| v + 0.08)), &mask);
+        let clean = score_candidate(&original, &background, &mask, &mask);
+        let ghost = score_candidate(&original, &fill(&|x, y| background.get(x, y).map(|v| v + 0.25 * (stripes(x) - 0.5))), &mask, &mask);
+        let cast = score_candidate(&original, &fill(&|x, y| background.get(x, y).map(|v| v + 0.08)), &mask, &mask);
         assert!(clean.ghost < 0.1 && ghost.ghost > 0.5, "ghost: clean {clean:?}, ghosted {ghost:?}");
         assert!(cast.seam > clean.seam + 10.0 && cast.luminance > clean.luminance + 15.0, "cast: clean {clean:?}, cast {cast:?}");
         assert!(clean.total < ghost.total && clean.total < cast.total, "{clean:?} {ghost:?} {cast:?}");
+    }
+
+    #[test]
+    fn scoring_ignores_the_surface_texture_in_the_grown_margin() {
+        use rand::{Rng, SeedableRng};
+        let (w, h) = (200usize, 160usize);
+        let mut rng = rand::rngs::StdRng::seed_from_u64(3);
+        // Gravel: fine texture a correct fill continues, also under the margin around the object.
+        let mut background = textured(w, h);
+        background.data.iter_mut().for_each(|p| *p = p.map(|v| v + 0.06 * (rng.random::<f32>() - 0.5)));
+        let object = |x: usize, y: usize| (60..140).contains(&x) && (50..110).contains(&y);
+        let object_mask = GrayImage::from_fn(w as u32, h as u32, |x, y| Luma([if object(x as usize, y as usize) { 255 } else { 0 }]));
+        let grown = GrayImage::from_fn(w as u32, h as u32, |x, y| Luma([if (50..150).contains(&x) && (40..120).contains(&y) { 255 } else { 0 }]));
+        let in_grown = |x: usize, y: usize| grown.get_pixel(x as u32, y as u32)[0] > 0;
+        // A smooth, untextured object such as a car's panel.
+        let original = RgbFrame::from_fn(w, h, |x, y| if object(x, y) { [0.3, 0.3, 0.34] } else { background.get(x, y) });
+        let cast = RgbFrame::from_fn(w, h, |x, y| background.get(x, y).map(|v| if in_grown(x, y) { v + 0.08 } else { v }));
+        let clean = score_candidate(&original, &background, &grown, &object_mask);
+        let cast = score_candidate(&original, &cast, &grown, &object_mask);
+        assert!(clean.ghost < 0.1, "the margin's own texture counts as a ghost: {clean:?}");
+        assert!(clean.total < cast.total, "{clean:?} {cast:?}");
     }
 
     #[test]
