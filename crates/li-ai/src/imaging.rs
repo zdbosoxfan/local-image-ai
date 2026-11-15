@@ -235,9 +235,13 @@ pub fn poisson_blend_frame(original: &RgbFrame, generated: &RgbFrame, mask: &Gra
     // Selected pixels on the document edge stay unknown too: the solver treats the edge as
     // Neumann, so the removed object's own pixels there never become boundary values.
     let unknown: Vec<bool> = (0..n).map(|i| inside(r.x0 + (i % rw) as u32, r.y0 + (i / rw) as u32)).collect();
-    // Boundary values: original − generated outside the selection.
+    // Boundary values: original − generated outside the selection. Unknown cells start at zero,
+    // which a selection with no known cell at all keeps.
     let raw: Vec<[f32; 3]> = (0..n)
         .map(|i| {
+            if unknown[i] {
+                return [0.0; 3];
+            }
             let (gx, gy) = (r.x0 as usize + i % rw, r.y0 as usize + i / rw);
             let (o, g) = (original.get(gx, gy), generated.get(gx, gy));
             [o[0] - g[0], o[1] - g[1], o[2] - g[2]]
@@ -942,6 +946,18 @@ mod poisson_tests {
         let mask = GrayImage::from_fn(w as u32, h as u32, |x, y| Luma([if (40..120).contains(&x) && (30..90).contains(&y) { 255 } else { 0 }]));
         let (mean, max) = error_inside(&poisson_blend_frame(&original, &generated, &mask), &background, &mask);
         assert!(mean < 0.3 && max < 2.0, "speck tints the fill: mean {mean:.2}, max {max:.2} levels");
+    }
+
+    #[test]
+    fn poisson_selection_covering_the_whole_frame_keeps_the_fill() {
+        // Small enough that the solver runs no coarse level.
+        let (w, h) = (30usize, 24usize);
+        let background = textured(w, h);
+        let original = RgbFrame::from_fn(w, h, |x, y| if (6..24).contains(&x) && (4..20).contains(&y) { [0.8, 0.1, 0.1] } else { background.get(x, y) });
+        let mask = GrayImage::from_pixel(w as u32, h as u32, Luma([255]));
+        // No known boundary: nothing to correct towards, so the fill must come through unchanged.
+        let (mean, max) = error_inside(&poisson_blend_frame(&original, &background, &mask), &background, &mask);
+        assert!(mean < 0.3 && max < 1.0, "the object comes back: mean {mean:.2}, max {max:.2} levels");
     }
 
     #[test]
