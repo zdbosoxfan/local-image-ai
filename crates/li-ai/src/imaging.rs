@@ -409,7 +409,7 @@ pub fn grow_removal_mask(image: &RgbFrame, mask: &GrayImage, margin: u32, includ
     let win = b.expand(reach, w, h);
     let (ww, wh) = (win.width() as usize, win.height() as usize);
     let at = |i: usize| (win.x0 + (i % ww) as u32, win.y0 + (i / ww) as u32);
-    let selected: Vec<bool> = (0..ww * wh).map(|i| at(i)).map(|(x, y)| mask.get_pixel(x, y)[0] > 0).collect();
+    let selected: Vec<bool> = (0..ww * wh).map(at).map(|(x, y)| mask.get_pixel(x, y)[0] > 0).collect();
     let d0 = distance_to(&selected, ww, wh, reach);
     let mut grown: Vec<bool> = d0.iter().map(|&d| d <= margin).collect();
     if include_shadow {
@@ -538,6 +538,68 @@ pub fn restore_grain(fill: &mut RgbFrame, mask: &GrayImage, seed: u64) {
             fill.set(x, y, std::array::from_fn(|k| (p[k] + gain[k] * n[k]).clamp(0.0, 1.0)));
         }
     }
+}
+
+/// How well a blended fill sits in its surroundings; lower is better.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CandidateScore {
+    /// Mean step across the selection edge beyond the surface's own step there, in 8-bit levels.
+    pub seam: f32,
+    /// Luma difference between the fill and the 16 px ring around it, in 8-bit levels.
+    pub luminance: f32,
+    /// Correlation (0-1) of the fill's fine structure with the removed object's: a ghost.
+    pub ghost: f32,
+    pub total: f32,
+}
+
+/// Scores a blended removal candidate against the original it replaces (both the same size as
+/// `mask`).
+pub fn score_candidate(original: &RgbFrame, blended: &RgbFrame, mask: &GrayImage) -> CandidateScore {
+    let (w, h) = mask.dimensions();
+    let Some(b) = bbox(mask, 0) else { return CandidateScore { seam: 0.0, luminance: 0.0, ghost: 0.0, total: 0.0 } };
+    let win = b.expand(17, w, h);
+    let (ww, wh) = (win.width() as usize, win.height() as usize);
+    let (ox, oy) = (win.x0 as usize, win.y0 as usize);
+    let (o, f) = (original.crop(ox, oy, ww, wh), blended.crop(ox, oy, ww, wh));
+    let selected: Vec<bool> = (0..ww * wh).map(|i| mask.get_pixel(win.x0 + (i % ww) as u32, win.y0 + (i / ww) as u32)[0] > 0).collect();
+    let step = |a: [f32; 3], c: [f32; 3]| (0..3).map(|k| (a[k] - c[k]).abs()).sum::<f32>() / 3.0;
+    let (mut seam, mut pairs) = (0f32, 0usize);
+    for (i, _) in selected.iter().enumerate().filter(|(_, s)| **s) {
+        let (x, y) = ((i % ww) as isize, (i / ww) as isize);
+        for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+            let out = |n: isize| {
+                let (qx, qy) = (x + n * dx, y + n * dy);
+                (qx >= 0 && qy >= 0 && qx < ww as isize && qy < wh as isize && !selected[qy as usize * ww + qx as usize])
+                    .then(|| o.get(qx as usize, qy as usize))
+            };
+            if let Some(q) = out(1) {
+                let own = out(2).map_or(0.0, |q2| step(q, q2));
+                seam += (step(f.data[i], q) - own).max(0.0);
+                pairs += 1;
+            }
+        }
+    }
+    let d_out = distance_to(&selected, ww, wh, 17);
+    let mean = |frame: &RgbFrame, keep: &dyn Fn(usize) -> bool| {
+        let (sum, n) = (0..ww * wh).filter(|&i| keep(i)).fold((0f64, 0usize), |(s, n), i| (s + luma(frame.data[i]) as f64, n + 1));
+        (sum / n.max(1) as f64) as f32
+    };
+    let luminance = (mean(&f, &|i| selected[i]) - mean(&o, &|i| !selected[i] && d_out[i] <= 16)).abs() * 255.0;
+    let fine = |frame: &RgbFrame| {
+        let l = li_raster::GrayFrame::from_fn(ww, wh, |x, y| luma(frame.get(x, y)));
+        l.zip_map(&l.gaussian(2.0), |a, b| (a - b) as f64)
+    };
+    let (fo, ff) = (fine(&o), fine(&f));
+    let (mut ab, mut aa, mut cc) = (0f64, 0f64, 0f64);
+    for (i, _) in selected.iter().enumerate().filter(|(_, s)| **s) {
+        ab += fo.data[i] * ff.data[i];
+        aa += fo.data[i] * fo.data[i];
+        cc += ff.data[i] * ff.data[i];
+    }
+    let ghost = if aa > 0.0 && cc > 0.0 { (ab / (aa * cc).sqrt()).max(0.0) as f32 } else { 0.0 };
+    let seam = seam / pairs.max(1) as f32 * 255.0;
+    // Weights put a 0.5 ghost correlation on a par with a 10-level seam or a 20-level cast.
+    CandidateScore { seam, luminance, ghost, total: seam + 0.5 * luminance + 20.0 * ghost }
 }
 
 /// Summed-area table of `(value, weight)` pairs for constant-time window sums.
@@ -911,6 +973,23 @@ mod poisson_tests {
         restore_grain(&mut again, &mask, 11);
         assert_eq!(again.data, restored.data, "grain is deterministic from the seed");
         assert_eq!(restored.get(10, 10), fill.get(10, 10), "outside the selection is untouched");
+    }
+
+    #[test]
+    fn scoring_prefers_a_clean_fill_over_a_ghost_or_a_colour_cast() {
+        let (w, h) = (200usize, 160usize);
+        let background = textured(w, h);
+        let mask = GrayImage::from_fn(w as u32, h as u32, |x, y| Luma([if (60..140).contains(&x) && (50..110).contains(&y) { 255 } else { 0 }]));
+        let selected = |x: usize, y: usize| mask.get_pixel(x as u32, y as u32)[0] > 0;
+        let stripes = |x: usize| if (x / 4).is_multiple_of(2) { 0.8 } else { 0.2 };
+        let original = RgbFrame::from_fn(w, h, |x, y| if selected(x, y) { [stripes(x); 3] } else { background.get(x, y) });
+        let fill = |f: &dyn Fn(usize, usize) -> [f32; 3]| RgbFrame::from_fn(w, h, |x, y| if selected(x, y) { f(x, y) } else { background.get(x, y) });
+        let clean = score_candidate(&original, &background, &mask);
+        let ghost = score_candidate(&original, &fill(&|x, y| background.get(x, y).map(|v| v + 0.25 * (stripes(x) - 0.5))), &mask);
+        let cast = score_candidate(&original, &fill(&|x, y| background.get(x, y).map(|v| v + 0.08)), &mask);
+        assert!(clean.ghost < 0.1 && ghost.ghost > 0.5, "ghost: clean {clean:?}, ghosted {ghost:?}");
+        assert!(cast.seam > clean.seam + 10.0 && cast.luminance > clean.luminance + 15.0, "cast: clean {clean:?}, cast {cast:?}");
+        assert!(clean.total < ghost.total && clean.total < cast.total, "{clean:?} {ghost:?} {cast:?}");
     }
 
     #[test]
