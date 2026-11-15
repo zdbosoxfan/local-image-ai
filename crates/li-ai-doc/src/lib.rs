@@ -203,9 +203,7 @@ impl Document {
             return Err(Error::PatchMismatch { width, height });
         }
         let candidate = Candidate { patch: Arc::new(patch), recipe };
-        let selection = |l: &Layer| l.kind == job.kind && l.rect == job.rect && l.mask == job.mask;
-        let target = job.target.and_then(|id| self.index_of(id).ok());
-        if let Some(index) = target.or_else(|| self.layers.iter().rposition(selection)) {
+        if let Some(index) = self.result_layer(&job) {
             let mut layer = self.layers[index].clone();
             layer.candidates.push(candidate);
             layer.picked = layer.candidates.len() - 1;
@@ -318,6 +316,20 @@ impl Document {
     /// [`Self::flatten`] with only the visible layers under `layer`: what "Try again" repairs.
     pub fn flatten_below(&self, layer: LayerId) -> Result<Image, Error> {
         Ok(composite::flatten(&self.base, &self.layers[..self.index_of(layer)?]))
+    }
+
+    /// The base with every visible layer except the one `job`'s result will join, so "Try again"
+    /// samples the same edit afresh instead of editing the result it adds a candidate to.
+    pub fn flatten_for(&self, job: &Job) -> Image {
+        let Some(skip) = self.result_layer(job) else { return self.flatten() };
+        let others: Vec<Layer> = self.layers.iter().enumerate().filter(|&(i, _)| i != skip).map(|(_, l)| l.clone()).collect();
+        composite::flatten(&self.base, &others)
+    }
+
+    /// The layer `job`'s result joins: its retry layer, or the layer of the same kind on the same mask.
+    fn result_layer(&self, job: &Job) -> Option<usize> {
+        let selection = |l: &Layer| l.kind == job.kind && l.rect == job.rect && l.mask == job.mask;
+        job.target.and_then(|id| self.index_of(id).ok()).or_else(|| self.layers.iter().rposition(selection))
     }
 
     fn index_of(&self, id: LayerId) -> Result<usize, Error> {
