@@ -49,7 +49,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, jobs: &mut Jobs, _shell: &m
 }
 
 /// The image area: the start screen with no image, else the document fitted to the area with
-/// pointer input going to the active selection tool when this job offers it.
+/// keys and pointer input going to the selection tools when this job offers them.
 fn canvas(ui: &mut egui::Ui, state: &mut AppState, tools: &[ToolKind]) {
     if state.doc().is_none() {
         firstrun::show(ui, state);
@@ -62,6 +62,9 @@ fn canvas(ui: &mut egui::Ui, state: &mut AppState, tools: &[ToolKind]) {
     let zoom = (rect.width() / width as f32).min(rect.height() / height as f32);
     let camera = Camera::new(rect, zoom, [width as f32 / 2.0, height as f32 / 2.0], false, 0.0);
     let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+    if !tools.is_empty() {
+        selection_tools.keys(ui.ctx(), tools, &mut open.doc);
+    }
     if tools.contains(&selection_tools.active) {
         let tool = selection_tools.active_mut();
         tool.pointer(&response, camera, &mut open.doc);
