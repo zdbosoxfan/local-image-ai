@@ -162,6 +162,25 @@ fn saving_a_copy_leaves_save_over_aimed_at_the_opened_file() {
 }
 
 #[test]
+fn ctrl_s_set_to_save_over_saves_a_copy_of_an_image_with_no_original() {
+    let dir = temp_dir("save-made");
+    let source = dir.join("patio.png");
+    let (_service, mut h) = app();
+    let state = &mut h.state_mut().state;
+    state.settings.save = SaveMode::Overwrite;
+    state.add_doc("patio-cutout.png".into(), None, Image::from_u8(8, 8, ChannelLayout::Rgb, vec![30; 192]).unwrap()).unwrap();
+    state.doc_mut().unwrap().made_from = Some(source);
+    h.run_steps(2);
+
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
+    h.run_steps(2);
+    assert!(h.state().state.last.is_none(), "{:?}", h.state().state.last.as_ref().and_then(|l| l.error.as_ref()));
+    assert!(dir.join("patio-cutout-ai.png").exists(), "the made image is saved as a copy beside its source");
+    drop(h);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn an_upscaled_16_bit_tiff_is_saved_beside_its_source_as_a_16_bit_tiff_with_its_metadata() {
     let dir = temp_dir("made");
     let original = dir.join("patio.tif");

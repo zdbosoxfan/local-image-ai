@@ -90,6 +90,12 @@ impl AppState {
         self.docs.get_mut(self.active)
     }
 
+    /// What Save (Ctrl+S) does: the settings' mode, except a copy for an image made here, which
+    /// has no original to save over.
+    pub fn default_save(&self) -> SaveMode {
+        if self.doc().is_some_and(|d| d.path.is_none()) { SaveMode::Copy } else { self.settings.save }
+    }
+
     /// Opens `image` as a new document and makes it active.
     pub fn add_doc(&mut self, name: String, path: Option<PathBuf>, image: Image) -> Result<(), li_ai_doc::Error> {
         let doc = Document::open(image, HISTORY_BYTES)?;

@@ -54,7 +54,7 @@ pub(super) fn menus(ui: &mut egui::Ui, state: &AppState, compare: &mut Compare, 
     let doc = state.doc();
     let can_overwrite = doc.is_some_and(|d| d.path.is_some());
     // Save does what the settings say; the other mode has its own chord.
-    let (copy_keys, overwrite_keys) = match state.settings.save {
+    let (copy_keys, overwrite_keys) = match state.default_save() {
         SaveMode::Copy => ("Ctrl+S", "Ctrl+Shift+S"),
         SaveMode::Overwrite => ("Ctrl+Shift+S", "Ctrl+S"),
     };

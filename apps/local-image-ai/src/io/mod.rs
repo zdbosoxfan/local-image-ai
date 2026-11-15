@@ -65,7 +65,7 @@ fn save_with(open: &OpenDoc, mode: SaveMode, disclose_ai: bool, trash: impl FnOn
             }
             (source_format(path)?, path.clone())
         }
-        (SaveMode::Overwrite, None) => anyhow::bail!("This image has no original yet; save a copy first"),
+        (SaveMode::Overwrite, None) => anyhow::bail!("This image was made here, so it has no original file to save over; save a copy"),
     };
     let bytes = encode(open, format, disclose_ai)?;
     if mode == SaveMode::Overwrite {

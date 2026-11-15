@@ -37,9 +37,9 @@ pub fn handle(ctx: &egui::Context, app: &mut App) {
     let chord = |shortcut| ctx.input_mut(|i| i.consume_shortcut(&shortcut));
     // The more specific chords first: a plain chord also matches with Shift held.
     if chord(SAVE_OTHER) {
-        save(app, other(app.state.settings.save));
+        save(app, other(app.state.default_save()));
     } else if chord(SAVE) {
-        save(app, app.state.settings.save);
+        save(app, app.state.default_save());
     }
     if sheet_open(ctx) {
         sheet(ctx, app.state.settings.save);
