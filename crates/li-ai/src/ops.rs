@@ -67,22 +67,6 @@ pub enum RemoveEngine {
     Auto { models_dir: std::path::PathBuf },
 }
 
-/// How AI Remove treats the selection. The default repairs exactly the selection.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct RemoveOptions {
-    /// Px added all round the selection (see [`imaging::auto_margin`]).
-    pub margin: u32,
-    /// Also grow into the object's cast shadow (see [`imaging::grow_removal_mask`]).
-    pub include_shadow: bool,
-}
-
-/// A repaired image and the selection that was actually repaired.
-pub struct Removal {
-    pub image: RgbFrame,
-    /// The cleaned selection after growing: what was generated and is pasted.
-    pub mask: GrayImage,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum GenerateMode {
     /// Text (and optional references) to a new image.
@@ -348,52 +332,28 @@ impl Ai {
     /// pixels outside the (cleaned) selection are unchanged. 8-bit adapter of
     /// [`Self::remove_objects_frame`].
     pub fn remove_objects(&self, image: &RgbImage, mask: &GrayImage, engine: &RemoveEngine, seed: u64, ctl: &JobControl) -> Result<RgbImage> {
-        Ok(self.remove_output(&RgbFrame::from_rgb8(image), mask, engine, seed, &RemoveOptions::default(), ctl, false)?.image.to_rgb8())
+        Ok(self.remove_output(&RgbFrame::from_rgb8(image), mask, engine, seed, ctl, false)?.to_rgb8())
     }
 
     /// Patch pixels for the existing document/develop compositor. Local soft coverage is
     /// applied by that compositor exactly once; standalone callers use remove_objects.
     /// 8-bit adapter of [`Self::remove_patch_frame`].
     pub fn remove_patch(&self, image: &RgbImage, mask: &GrayImage, engine: &RemoveEngine, seed: u64, ctl: &JobControl) -> Result<RgbImage> {
-        Ok(self.remove_output(&RgbFrame::from_rgb8(image), mask, engine, seed, &RemoveOptions::default(), ctl, true)?.image.to_rgb8())
+        Ok(self.remove_output(&RgbFrame::from_rgb8(image), mask, engine, seed, ctl, true)?.to_rgb8())
     }
 
     /// [`Self::remove_objects`] on normalized encoded RGB (no 8-bit step outside the ComfyUI wire).
     pub fn remove_objects_frame(&self, image: &RgbFrame, mask: &GrayImage, engine: &RemoveEngine, seed: u64, ctl: &JobControl) -> Result<RgbFrame> {
-        Ok(self.remove_output(image, mask, engine, seed, &RemoveOptions::default(), ctl, false)?.image)
+        self.remove_output(image, mask, engine, seed, ctl, false)
     }
 
     /// [`Self::remove_patch`] on normalized encoded RGB: the on-device engine stays in float end
     /// to end; ComfyUI engines quantize only the PNG they send and blend against `image`.
     pub fn remove_patch_frame(&self, image: &RgbFrame, mask: &GrayImage, engine: &RemoveEngine, seed: u64, ctl: &JobControl) -> Result<RgbFrame> {
-        Ok(self.remove_output(image, mask, engine, seed, &RemoveOptions::default(), ctl, true)?.image)
+        self.remove_output(image, mask, engine, seed, ctl, true)
     }
 
-    /// [`Self::remove_patch_frame`] with the selection grown by `options`; the result carries the
-    /// grown selection, which is what the caller composites.
-    pub fn remove_patch_with(
-        &self,
-        image: &RgbFrame,
-        mask: &GrayImage,
-        engine: &RemoveEngine,
-        seed: u64,
-        options: &RemoveOptions,
-        ctl: &JobControl,
-    ) -> Result<Removal> {
-        self.remove_output(image, mask, engine, seed, options, ctl, true)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn remove_output(
-        &self,
-        image: &RgbFrame,
-        mask: &GrayImage,
-        engine: &RemoveEngine,
-        seed: u64,
-        options: &RemoveOptions,
-        ctl: &JobControl,
-        patch: bool,
-    ) -> Result<Removal> {
+    fn remove_output(&self, image: &RgbFrame, mask: &GrayImage, engine: &RemoveEngine, seed: u64, ctl: &JobControl, patch: bool) -> Result<RgbFrame> {
         ctl.check()?;
         if image.dimensions() != (mask.width() as usize, mask.height() as usize) {
             bail!("The selection does not match the image size.");
@@ -403,19 +363,13 @@ impl Ai {
             bail!("Paint over what you want to remove first.");
         }
         ctl.set_stage(Stage::Preparing);
-        let mask = imaging::grow_removal_mask(image, &mask, options.margin, options.include_shadow);
-        let image = self.remove_grown(image, &mask, engine, seed, ctl, patch)?;
-        Ok(Removal { image, mask })
-    }
-
-    fn remove_grown(&self, image: &RgbFrame, mask: &GrayImage, engine: &RemoveEngine, seed: u64, ctl: &JobControl, patch: bool) -> Result<RgbFrame> {
         let local = |models_dir: &std::path::Path| {
             ctl.set_message("Loading on-device AI Remove");
             let model = li_seg::lama::shared(catalog::on_device_default(li_seg::Group::Remove), models_dir, &|| ctl.check())?;
             ctl.check()?;
             ctl.set_message("Removing on this computer");
             let progress = |done: usize, total: usize| ctl.set_step(done as u32, total as u32);
-            if patch { model.run_patch_frame(image, mask, &|| ctl.check(), &progress) } else { model.run_frame(image, mask, &|| ctl.check(), &progress) }
+            if patch { model.run_patch_frame(image, &mask, &|| ctl.check(), &progress) } else { model.run_frame(image, &mask, &|| ctl.check(), &progress) }
         };
         if let RemoveEngine::Lama { models_dir } = engine {
             return local(models_dir);
@@ -430,7 +384,7 @@ impl Ai {
         };
         match engine {
             RemoveEngine::Lama { .. } => unreachable!(),
-            RemoveEngine::Auto { .. } | RemoveEngine::Klein => self.remove_klein(image, mask, seed, &info, ctl),
+            RemoveEngine::Auto { .. } | RemoveEngine::Klein => self.remove_klein(image, &mask, seed, &info, ctl),
         }
     }
 

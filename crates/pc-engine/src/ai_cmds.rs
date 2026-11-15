@@ -54,21 +54,6 @@ fn remove_engine(p: &Value) -> RemoveEngine {
     }
 }
 
-/// `includeShadow` (default on) and `margin` (px, default [`li_ai::imaging::auto_margin`] of the
-/// document's long side).
-fn remove_options(p: &Value, size: Size) -> Result<li_ai::RemoveOptions> {
-    const CMD: &str = "ai.remove";
-    let include_shadow = match p.get("includeShadow") {
-        None => true,
-        Some(v) => v.as_bool().ok_or_else(|| bad(CMD, "`includeShadow` must be true or false"))?,
-    };
-    let margin = match p.get("margin") {
-        None => li_ai::imaging::auto_margin(size.width.max(size.height)),
-        Some(v) => v.as_u64().filter(|m| *m <= 1000).ok_or_else(|| bad(CMD, "`margin` must be 0-1000 px"))? as u32,
-    };
-    Ok(li_ai::RemoveOptions { margin, include_shadow })
-}
-
 fn seed(p: &Value) -> u64 {
     p.get("seed").and_then(Value::as_u64).unwrap_or_else(li_ai::ops::new_seed)
 }
@@ -348,7 +333,6 @@ fn ai_remove(s: &mut Session, p: &Value) -> Result<Value> {
     let doc = s.active().ok_or(EngineError::NoDocument)?.doc.clone();
     let region = context_rect(bbox, doc.bounds());
     let engine = remove_engine(p);
-    let options = remove_options(p, size)?;
     let seed = seed(p);
     let label = match engine {
         RemoveEngine::Auto { .. } | RemoveEngine::Klein => "AI Remove",
@@ -363,29 +347,19 @@ fn ai_remove(s: &mut Session, p: &Value) -> Result<Value> {
             let local = GrayImage::from_fn(region.width(), region.height(), |x, y| {
                 Luma([mask[(region.y0 as usize + y as usize) * size.width as usize + region.x0 as usize + x as usize]])
             });
-            let out = bridged(ctx, |ctl| li_ai::service().remove_patch_with(&rgb, &local, &engine, seed, &options, ctl))?;
+            let out = bridged(ctx, |ctl| li_ai::service().remove_patch_frame(&rgb, &local, &engine, seed, ctl))?;
+            // Only the cleaned selection changed; its coverage becomes the new layer's alpha.
+            let cleaned = li_ai::imaging::clean_selection_mask(&local);
             ctx.check()?;
-            // Only the cleaned, grown selection changed; its coverage becomes the new layer's alpha.
-            let surf = surface_from(&doc, region, &out.image, |x, y| out.mask.get_pixel(x, y)[0] as f32 / 255.0)?;
-            let selected = local.pixels().filter(|p| p[0] > 0).count();
-            let repaired = out.mask.pixels().filter(|p| p[0] > 0).count();
-            let grown = li_ai::imaging::bbox(&out.mask, 0).map(|b| [region.x0 + b.x0 as i32, region.y0 + b.y0 as i32, b.width() as i32, b.height() as i32]);
-            Ok((
-                surf,
-                json!({ "selectedPixels": selected, "repairedPixels": repaired, "repairedBounds": grown, "margin": options.margin, "includeShadow": options.include_shadow }),
-            ))
+            surface_from(&doc, region, &out, |x, y| cleaned.get_pixel(x, y)[0] as f32 / 255.0)
         },
-        move |s, (surf, report)| {
+        move |s, surf| {
             let id = s.edit(label, move |doc, active| {
                 let mut l = Layer::raster(doc.next_layer_name("AI Remove"), surf.format());
                 *crate::pixels_mut(&mut l)? = surf;
                 Ok(add_layer_above(doc, active, l))
             })?;
-            let mut result = json!({ "layer": id.0, "bounds": [bbox.x0, bbox.y0, bbox.width(), bbox.height()] });
-            if let (Some(r), Some(extra)) = (result.as_object_mut(), report.as_object()) {
-                r.extend(extra.clone());
-            }
-            Ok(result)
+            Ok(json!({ "layer": id.0, "bounds": [bbox.x0, bbox.y0, bbox.width(), bbox.height()] }))
         },
     )
 }
@@ -626,7 +600,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "AI Remove",
             menu: &[],
             shortcut: None,
-            params: r#"{"points"?: [[x,y,pressure]], "size"?: px, "hardness"?: 0-100, "engine"?: "auto"|"lama"|"klein", "seed"?: int, "includeShadow"?: bool (default true), "margin"?: px (default 0.4% of the long side, at least 6)} — without points, removes the selection; the result reports the repaired (grown) area"#,
+            params: r#"{"points"?: [[x,y,pressure]], "size"?: px, "hardness"?: 0-100, "engine"?: "auto"|"lama"|"klein", "seed"?: int} — without points, removes the selection"#,
             enabled: has_doc,
             run: ai_remove,
             journal: true,
@@ -881,8 +855,6 @@ mod tests {
         s.execute("edit.fill", json!({"color": "#3366cc"})).expect("fill");
         let r = s.execute("ai.remove", json!({"points": [[100.0, 100.0, 1.0], [140.0, 110.0, 1.0]], "size": 30})).expect("remove");
         assert!(r.get("layer").is_some(), "{r}");
-        assert!(r["repairedPixels"].as_u64() > r["selectedPixels"].as_u64(), "the default margin grows the repair: {r}");
-        assert!(s.execute("ai.remove", json!({"points": [[100.0, 100.0, 1.0]], "margin": -1})).is_err());
         let names: Vec<String> = s.active().expect("doc").doc.walk().into_iter().map(|(_, _, l)| l.name.clone()).collect();
         assert!(names.iter().any(|n| n.starts_with("AI Remove")), "{names:?}");
         // Undo removes the layer in one step.

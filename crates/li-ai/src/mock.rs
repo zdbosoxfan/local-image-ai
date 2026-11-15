@@ -875,10 +875,6 @@ mod tests {
         let out = ai.remove_objects(&photo, &mask, &RemoveEngine::Klein, 1, &ctl).unwrap();
         assert_eq!(out.get_pixel(10, 10), photo.get_pixel(10, 10));
         assert!(out.enumerate_pixels().filter(|(x, y, _)| mask.get_pixel(*x, *y)[0] > 0).any(|(x, y, p)| p != photo.get_pixel(x, y)));
-        // A margin grows what is repaired, and the result says so.
-        let options = crate::RemoveOptions { margin: 6, include_shadow: false };
-        let grown = ai.remove_patch_with(&li_raster::RgbFrame::from_rgb8(&photo), &mask, &RemoveEngine::Klein, 1, &options, &ctl).unwrap();
-        assert_eq!(grown.mask.pixels().filter(|p| p[0] > 0).count(), 82 * 92);
         let subject =
             RgbaImage::from_fn(
                 200,
