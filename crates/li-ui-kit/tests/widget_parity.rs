@@ -230,3 +230,28 @@ fn widget_header_enable_and_alpha_swatch_receive_real_clicks() {
         }
     }
 }
+
+#[test]
+fn a_segmented_bar_marks_the_chosen_segment_and_reports_a_click_on_another() {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    // The first frame installs the fonts, which take effect from the next.
+    let mut h = egui_kittest::Harness::new_ui_state(
+        |ui, (ready, active): &mut (bool, usize)| {
+            if !*ready {
+                ui.ctx().set_fonts(fonts::definitions(fonts::Profile::Editor));
+                theme::apply_tokens(ui.ctx(), theme::Tokens::whitesur());
+                *ready = true;
+            } else if let Some(i) = widgets::segmented_bar(ui, &[("Add", ""), ("Subtract", "while Alt is held")], *active) {
+                *active = i;
+            }
+        },
+        (false, 0),
+    );
+    h.run();
+    let selected = |h: &egui_kittest::Harness<'_, (bool, usize)>, label| h.get_by_label(label).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True);
+    assert_eq!((selected(&h, "Add"), selected(&h, "Subtract")), (true, false));
+    h.get_by_label("Subtract").click();
+    h.run();
+    assert_eq!(h.state().1, 1);
+    assert_eq!((selected(&h, "Add"), selected(&h, "Subtract")), (false, true));
+}

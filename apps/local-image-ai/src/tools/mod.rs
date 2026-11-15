@@ -10,7 +10,6 @@ mod tint;
 use egui::{Key, Modifiers};
 use li_ai_doc::{Document, Mask};
 use li_canvas::camera::Camera;
-use li_ui_kit::widgets::{SelectionStyle, selection};
 
 use brush::Brush;
 use shape::{Lasso, Polygon, Rectangle};
@@ -149,10 +148,9 @@ impl Tool for Tools {
             ToolKind::SmartSelect => self.smart.options(ui),
             ToolKind::Lasso | ToolKind::Rectangle => {}
         }
-        for (mode, label) in [(Mode::Add, li_i18n::tl!("Add")), (Mode::Subtract, li_i18n::tl!("Subtract"))] {
-            if selection(ui, label, self.mode == mode, SelectionStyle::Segment, None).clicked() {
-                self.mode = mode;
-            }
+        let items = [(li_i18n::tl!("Add"), ""), (li_i18n::tl!("Subtract"), "")];
+        if let Some(i) = li_ui_kit::widgets::segmented_bar(ui, &items, usize::from(self.mode == Mode::Subtract)) {
+            self.mode = [Mode::Add, Mode::Subtract][i];
         }
     }
 

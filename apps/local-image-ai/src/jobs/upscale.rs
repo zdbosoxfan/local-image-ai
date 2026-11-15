@@ -13,7 +13,7 @@ use li_ai::licence::ClientUse;
 use li_ai::{Ai, AiSettings, JobControl, ModelId};
 use li_i18n::tl;
 use li_ui_kit::theme::Tokens;
-use li_ui_kit::widgets::{SelectionStyle, disabled_reason_tooltip, primary_button, selection};
+use li_ui_kit::widgets::{disabled_reason_tooltip, primary_button, segmented_bar};
 use photocraft_codecs::{ChannelLayout, Image};
 
 use crate::app::{AppState, Outcome, Running};
@@ -71,18 +71,21 @@ impl Job for Upscale {
         let t = Tokens::get(ui.ctx());
         ui.label(egui::RichText::new(tl!("Enlarge for print and crops")).color(t.text_dim));
         ui.separator();
-        for method in Method::ALL {
-            if selection(ui, tl!(method.label()), self.method == method, SelectionStyle::Segment, None).clicked() && self.method != method {
-                self.method = method;
-                self.model = None;
-            }
+        let methods = Method::ALL.map(|method| (tl!(method.label()), ""));
+        if let Some(i) = segmented_bar(ui, &methods, Method::ALL.iter().position(|&m| m == self.method).unwrap_or(0))
+            && self.method != Method::ALL[i]
+        {
+            self.method = Method::ALL[i];
+            self.model = None;
         }
         ui.separator();
-        for factor in FACTORS {
-            if selection(ui, &format!("{factor}\u{d7}"), self.factor == factor, SelectionStyle::Segment, None).clicked() && self.factor != factor {
-                self.factor = factor;
-                self.model = None;
-            }
+        let labels = FACTORS.map(|factor| format!("{factor}\u{d7}"));
+        let factors = [(labels[0].as_str(), ""), (labels[1].as_str(), "")];
+        if let Some(i) = segmented_bar(ui, &factors, FACTORS.iter().position(|&f| f == self.factor).unwrap_or(0))
+            && self.factor != FACTORS[i]
+        {
+            self.factor = FACTORS[i];
+            self.model = None;
         }
         ui.separator();
         li_ai_ui::library::licence_chip(ui, &self.model().1);

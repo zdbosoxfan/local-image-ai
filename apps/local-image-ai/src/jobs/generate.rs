@@ -364,10 +364,10 @@ impl Generate {
     pub fn workspace(&mut self, ui: &mut egui::Ui, state: &mut AppState) {
         self.collect();
         ui.horizontal(|ui| {
-            for (compare, label) in [(Compare::TwoPane, tl!("Two-pane")), (Compare::Draft, tl!("Draft")), (Compare::Refined, tl!("Refined"))] {
-                if selection(ui, label, self.compare == compare, SelectionStyle::Pill, None).clicked() {
-                    self.compare = compare;
-                }
+            let modes = [Compare::TwoPane, Compare::Draft, Compare::Refined];
+            let items = [(tl!("Two-pane"), ""), (tl!("Draft"), ""), (tl!("Refined"), "")];
+            if let Some(i) = widgets::segmented_bar(ui, &items, modes.iter().position(|&m| m == self.compare).unwrap_or(0)) {
+                self.compare = modes[i];
             }
         });
         // Leaves room for the prompt and the facts row under the panes.
@@ -599,10 +599,9 @@ impl Job for Generate {
         let t = Tokens::get(ui.ctx());
         ui.label(RichText::new(tl!("Make a new image from a prompt and references")).color(t.text_dim));
         widgets::separator(ui, Profile::Editor, Some(18.0));
-        for (source, label) in [(Source::Prompt, tl!("From prompt")), (Source::OpenImage, tl!("From open image"))] {
-            if selection(ui, label, self.source == source, SelectionStyle::Pill, None).clicked() {
-                self.source = source;
-            }
+        let items = [(tl!("From prompt"), ""), (tl!("From open image"), "")];
+        if let Some(i) = widgets::segmented_bar(ui, &items, usize::from(self.source == Source::OpenImage)) {
+            self.source = [Source::Prompt, Source::OpenImage][i];
         }
         widgets::separator(ui, Profile::Editor, Some(18.0));
         let label = ui.label(RichText::new(tl!("Drafts")).color(t.text_dim));

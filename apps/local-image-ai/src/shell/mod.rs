@@ -163,10 +163,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             ui.horizontal(|ui| {
                 document_tabs(ui, state);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    for mode in Compare::ALL.into_iter().rev() {
-                        if selection(ui, mode.label(), shell.view.compare == mode, SelectionStyle::Pill, None).clicked() {
-                            shell.view.compare = mode;
-                        }
+                    let items = Compare::ALL.map(|mode| (mode.label(), ""));
+                    if let Some(i) = widgets::segmented_bar(ui, &items, Compare::ALL.iter().position(|&mode| mode == shell.view.compare).unwrap_or(0)) {
+                        shell.view.compare = Compare::ALL[i];
                     }
                 });
             });

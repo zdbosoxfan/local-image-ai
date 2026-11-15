@@ -13,7 +13,7 @@ use li_ai::licence::{self, ClientUse};
 use li_ai::{ModelId, RemoveEngine};
 use li_ai_doc::{JobKind as DocJob, LayerId};
 use li_i18n::tl;
-use li_ui_kit::widgets::{self, Profile, SelectionStyle};
+use li_ui_kit::widgets::{self, Profile};
 use serde_json::json;
 
 use crate::app::{AppState, Finished, Outcome, Running};
@@ -102,12 +102,10 @@ impl Job for Remove {
     }
 
     fn options_bar(&mut self, ui: &mut egui::Ui, state: &mut AppState) {
-        for (method, label) in [(Method::QuickHeal, tl!("Quick Heal")), (Method::Ai, tl!("AI Remove"))] {
-            let response = widgets::selection(ui, label, self.method == method, SelectionStyle::Pill, None);
-            let response = if method == Method::QuickHeal { response.on_hover_text(tl!("No AI: fills from the surroundings on the CPU")) } else { response };
-            if response.clicked() {
-                self.method = method;
-            }
+        let methods = [Method::QuickHeal, Method::Ai];
+        let items = [(tl!("Quick Heal"), tl!("no AI, CPU")), (tl!("AI Remove"), "")];
+        if let Some(i) = widgets::segmented_bar(ui, &items, usize::from(self.method == Method::Ai)) {
+            self.method = methods[i];
         }
         widgets::separator(ui, Profile::Editor, Some(22.0));
         state.tools.active_mut().options(ui);

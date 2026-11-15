@@ -393,6 +393,59 @@ pub fn segmented(ui: &mut Ui, id: &str, items: &[(&str, &str)], active: Option<u
     clicked
 }
 
+/// The options bar's choice of one out of a few, as the WhiteSur mockups draw it: a dark track
+/// with the chosen segment filled and its label semibold, the others bare. Each item is a label
+/// and an optional quieter note after it ("" for none). Returns the index clicked.
+pub fn segmented_bar(ui: &mut Ui, items: &[(&str, &str)], active: usize) -> Option<usize> {
+    const PAD: f32 = 2.0;
+    const GAP: f32 = 6.0;
+    let t = Tokens::get(ui.ctx());
+    let size = theme::PILL_TAB_FONT_SIZE;
+    let laid: Vec<_> = items
+        .iter()
+        .enumerate()
+        .map(|(i, (label, note))| {
+            let font = if i == active { crate::fonts::semibold(size) } else { crate::fonts::medium(size) };
+            let label = ui.painter().layout_no_wrap((*label).to_owned(), font, t.text);
+            let note = (!note.is_empty()).then(|| ui.painter().layout_no_wrap((*note).to_owned(), crate::fonts::medium(size - 1.5), t.text_faint));
+            let width = label.size().x + note.as_ref().map_or(0.0, |n| GAP + n.size().x) + theme::PILL_TAB_PADDING;
+            (label, note, width)
+        })
+        .collect();
+    let width = laid.iter().map(|(_, _, w)| w).sum::<f32>() + 2.0 * PAD;
+    let (track, _) = ui.allocate_exact_size(vec2(width, theme::PILL_TAB_HEIGHT), Sense::hover());
+    ui.painter().rect(track, t.radius_sm + PAD, t.field, Stroke::new(m::STROKE, t.card_border), StrokeKind::Inside);
+    let mut clicked = None;
+    let mut x = track.left() + PAD;
+    for (i, ((label, note, w), (text, _))) in laid.into_iter().zip(items).enumerate() {
+        let rect = Rect::from_min_size(pos2(x, track.top() + PAD), vec2(w, track.height() - 2.0 * PAD));
+        x += w;
+        let resp = ui.interact(rect, ui.id().with(("segmented_bar", i, *text)), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, ui.is_enabled(), i == active, *text));
+        let p = ui.painter();
+        if i == active {
+            p.rect_filled(rect, t.radius_sm, t.pressed);
+        } else if resp.hovered() {
+            p.rect_filled(rect, t.radius_sm, t.hover);
+        }
+        if resp.has_focus() {
+            p.rect_stroke(rect, t.radius_sm, Stroke::new(m::FOCUS_STROKE, t.accent), StrokeKind::Inside);
+        }
+        let text_w = label.size().x + note.as_ref().map_or(0.0, |n| GAP + n.size().x);
+        let left = rect.center().x - text_w / 2.0;
+        let colour = if ui.is_enabled() { t.text } else { t.text_faint };
+        let label_size = label.size();
+        p.galley(pos2(left, rect.center().y - label_size.y / 2.0), label, colour);
+        if let Some(note) = note {
+            p.galley(pos2(left + label_size.x + GAP, rect.center().y - note.size().y / 2.0), note, t.text_faint);
+        }
+        if resp.clicked() {
+            clicked = Some(i);
+        }
+    }
+    clicked
+}
+
 /// Selection outline and accessibility around the common transparency-aware tile.
 pub fn color_swatch(ui: &mut Ui, id: &str, color: Color32, size: Vec2, selected: Option<bool>, label: &str) -> Response {
     let t = Profile::Library.tokens(ui.ctx());

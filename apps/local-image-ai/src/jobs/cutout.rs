@@ -9,7 +9,7 @@ use std::path::Path;
 use anyhow::Context as _;
 use li_i18n::tl;
 use li_ui_kit::theme::Tokens;
-use li_ui_kit::widgets::{Profile, SelectionStyle, checkbox, choice_menu, disabled_reason_tooltip, primary_button, selection, separator};
+use li_ui_kit::widgets::{Profile, checkbox, choice_menu, disabled_reason_tooltip, primary_button, segmented_bar, separator};
 use serde_json::json;
 
 use crate::app::{AppState, Outcome, Running};
@@ -104,10 +104,9 @@ impl Job for Cutout {
     }
 
     fn options_bar(&mut self, ui: &mut egui::Ui, state: &mut AppState) {
-        for tier in Tier::ALL {
-            if selection(ui, tier.label(), self.tier == tier, SelectionStyle::Segment, None).clicked() {
-                self.tier = tier;
-            }
+        let tiers = Tier::ALL.map(|tier| (tier.label(), ""));
+        if let Some(i) = segmented_bar(ui, &tiers, Tier::ALL.iter().position(|&tier| tier == self.tier).unwrap_or(0)) {
+            self.tier = Tier::ALL[i];
         }
         separator(ui, Profile::Editor, Some(22.0));
         checkbox(ui, &mut self.refine, tl!("Refine"), Profile::Editor)
