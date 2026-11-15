@@ -2388,3 +2388,6 @@ mod reasons_ux_tests;
 
 #[cfg(test)]
 mod widget_tests;
+
+#[cfg(test)]
+mod model_panels_tests;
