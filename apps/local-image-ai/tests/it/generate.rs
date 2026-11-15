@@ -1,6 +1,6 @@
 //! Generate against the mock ComfyUI.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -27,11 +27,7 @@ fn drafts_arrive_one_seed_apart_at_half_the_requested_size() {
     h.get_by_label("Draft 4").click();
     h.step();
     assert!(h.state().state.running.is_some(), "the click starts the job: {:?}", h.state().state.last.as_ref().and_then(|f| f.error.as_ref()));
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while h.state().state.running.is_some() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
-        h.step();
-    }
+    crate::step_while_running(&mut h, Duration::from_secs(30));
     h.step();
     drop(service);
     let app = h.state();

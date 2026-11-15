@@ -228,11 +228,7 @@ fn upscale_results_are_made_from_the_photo_on_disk_even_when_upscaled_again() {
     for docs in [2, 3] {
         let ctx = h.ctx.clone();
         h.state_mut().run_job(&ctx);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while h.state().state.running.is_some() && std::time::Instant::now() < deadline {
-            h.step();
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        crate::step_while_running(&mut h, std::time::Duration::from_secs(30));
         let state = &h.state().state;
         assert!(state.last.as_ref().is_some_and(|l| l.error.is_none()), "{:?}", state.last.as_ref().and_then(|l| l.error.as_ref()));
         assert_eq!(state.docs.len(), docs, "the result opens as its own document");
