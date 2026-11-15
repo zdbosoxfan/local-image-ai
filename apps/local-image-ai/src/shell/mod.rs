@@ -128,7 +128,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     });
     egui::Panel::right("inspector").exact_size(INSPECTOR_WIDTH).show(ui, |ui| {
         job.inspector(ui, state);
-        if let Some(open) = state.doc_mut()
+        // Remove draws its own Layers card, which adds Try again.
+        if state.job != JobKind::Remove
+            && let Some(open) = state.doc_mut()
             && let Err(error) = shell.layers.show(ui, &mut open.doc)
         {
             report(state, tl!("Layers"), error.into());

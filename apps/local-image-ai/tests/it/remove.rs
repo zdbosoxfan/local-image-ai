@@ -117,3 +117,15 @@ fn ai_remove_runs_klein_through_comfyui_on_exactly_the_selection() {
     assert_eq!(layer.picked_candidate().recipe["model"], "klein");
     assert!(object_after(&h).iter().any(|&p| p != [65535, 0, 0]), "the selection was not repaired");
 }
+
+#[test]
+fn a_result_layer_shows_in_one_layers_card() {
+    let mut h = harness();
+    let doc = &mut h.state_mut().state.doc_mut().unwrap().doc;
+    let job = doc.start_job(JobKind::Remove).unwrap();
+    let r = job.rect();
+    let patch = Image::from_u8(r.width(), r.height(), ChannelLayout::Rgba, vec![200; r.width() as usize * r.height() as usize * 4]).unwrap();
+    doc.attach_result(job, patch, serde_json::json!({})).unwrap();
+    h.run_steps(2);
+    assert_eq!(h.query_all_by_label("1 edit").count(), 1);
+}
