@@ -7,7 +7,7 @@ use egui_kittest::kittest::Queryable;
 use li_ai_doc::{JobKind, Mask};
 use lightcraft_tiff::{ByteOrder, IfdBuilder, ImageData, TiffWriter, Value, tags};
 use local_image_ai::App;
-use local_image_ai::app::AppState;
+use local_image_ai::app::{AppState, Outcome, Running};
 use local_image_ai::io::autosave::Autosave;
 use local_image_ai::io::{self, SaveMode};
 use local_image_ai::settings::Settings;
@@ -139,6 +139,61 @@ fn a_saved_layered_tiff_drops_photoshop_layers_and_thumbnail_that_show_the_unedi
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// The app on no ComfyUI, so its status bar leaves the real one alone.
+fn app() -> (crate::status::Service, Harness<'static, App>) {
+    let service = crate::status::Service::point_at(&crate::status::free_address());
+    let h = Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(|cc| App::new(cc));
+    (service, h)
+}
+
+#[test]
+fn saving_a_copy_leaves_save_over_aimed_at_the_opened_file() {
+    let dir = temp_dir("save-target");
+    let original = dir.join("patio.png");
+    let base = Image::from_u8(8, 8, ChannelLayout::Rgb, vec![30; 192]).unwrap();
+    std::fs::write(&original, photocraft_codecs::encode(&base, Format::Png, &EncodeOptions::default()).unwrap()).unwrap();
+    let (_service, mut h) = app();
+    h.state_mut().open(&original).unwrap();
+
+    assert_eq!(h.state_mut().save(SaveMode::Copy).unwrap(), dir.join("patio-ai.png"));
+    assert_eq!(h.state().state.doc().unwrap().path.as_deref(), Some(original.as_path()), "Save over replaces the opened file, not the copy");
+    drop(h);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_upscaled_16_bit_tiff_is_saved_beside_its_source_as_a_16_bit_tiff_with_its_metadata() {
+    let dir = temp_dir("made");
+    let original = dir.join("patio.tif");
+    std::fs::write(&original, camera_tiff(32, 24, &[])).unwrap();
+    let (_service, mut h) = app();
+    h.state_mut().open(&original).unwrap();
+    // Upscale hands back the enlarged image in the source's channels, depth and metadata.
+    let enlarged = io::open(&original).unwrap();
+    let (ctx, from) = (h.ctx.clone(), Some(original.clone()));
+    h.state_mut().state.running =
+        Some(Running::spawn(&ctx, "Upscale 2x".into(), move |_| Ok(Outcome::Image { name: "patio-upscaled-2x.tif".into(), image: enlarged, from })));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while h.state().state.docs.len() < 2 && std::time::Instant::now() < deadline {
+        h.step();
+    }
+    assert_eq!(h.state().state.docs.len(), 2, "the result opens as its own document");
+    h.state_mut().state.settings.ai_disclosure = true;
+
+    for name in ["patio-upscaled-2x-ai.tif", "patio-upscaled-2x-ai-2.tif"] {
+        let copy = h.state_mut().save(SaveMode::Copy).unwrap();
+        assert_eq!(copy, dir.join(name));
+        let saved = decode(&copy);
+        assert_eq!(saved.sample_type(), SampleType::U16, "{name}");
+        assert_eq!(saved.icc, Some(icc()), "{name}");
+        assert!(saved.meta.photoshop_resources.is_some_and(|r| r.windows(IIM.len()).any(|w| w == IIM)), "{name} keeps its IPTC");
+        let xmp = saved.meta.xmp.unwrap_or_default();
+        assert!(xmp.contains("Synthetic") && xmp.contains(DISCLOSED), "{name} keeps its XMP and is disclosed as a composite: {xmp}");
+    }
+    drop(h);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn a_jpeg_copy_keeps_its_iptc_exif_icc_and_xmp_and_can_disclose_ai_use() {
     let dir = temp_dir("jpeg");
@@ -210,6 +265,7 @@ fn a_crashed_session_restores_its_documents_and_a_closed_one_leaves_nothing() {
         doc.set_opacity(id, 0.5).unwrap();
     }
     state.add_doc("generated.png".into(), None, Image::from_u8(8, 8, ChannelLayout::Rgb, vec![50; 192]).unwrap()).unwrap();
+    state.doc_mut().unwrap().made_from = Some(original.clone());
 
     let mut crashed = Autosave::start_in(&root).unwrap();
     crashed.write(&state.docs).unwrap();
@@ -222,7 +278,7 @@ fn a_crashed_session_restores_its_documents_and_a_closed_one_leaves_nothing() {
     next.restore(&mut restored).unwrap();
     assert_eq!(restored.docs.len(), 2);
     for (was, now) in state.docs.iter().zip(&restored.docs) {
-        assert_eq!((&was.name, &was.path), (&now.name, &now.path));
+        assert_eq!((&was.name, &was.path, &was.made_from), (&now.name, &now.path, &now.made_from));
         assert_eq!(was.doc.flatten().data(), now.doc.flatten().data());
         let summary = |d: &li_ai_doc::Document| d.layers().iter().map(|l| (l.kind, l.rect, l.candidates.len(), l.picked, l.opacity)).collect::<Vec<_>>();
         assert_eq!(summary(&was.doc), summary(&now.doc));

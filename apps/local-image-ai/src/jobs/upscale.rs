@@ -123,11 +123,12 @@ impl Job for Upscale {
         let choice = self.model().0.clone();
         let source = open.doc.flatten();
         let name = result_name(&open.name, self.factor);
+        let from = open.source().map(Path::to_owned);
         let label = format!("{} {}\u{d7}", tl!("Upscale"), self.factor);
         let (method, models_dir, ai) = (self.method, AiSettings::cached_model_dir(), li_ai::service());
         Ok(Running::spawn(ctx, label, move |ctl| {
             let image = upscale(&ai, &source, method, &choice, &plan, &models_dir, ctl)?;
-            Ok(Outcome::Image { name, image })
+            Ok(Outcome::Image { name, image, from })
         }))
     }
 }

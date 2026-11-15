@@ -159,6 +159,7 @@ impl Job for Cutout {
         let open = state.doc_mut().context("open an image first")?;
         let base = open.doc.base().clone();
         let key = open.key;
+        let from = open.source().map(Path::to_owned);
         let stem = Path::new(&open.name).file_stem().map_or_else(|| open.name.clone(), |s| s.to_string_lossy().into_owned());
         let layer = matches!(self.output, Output::Colour | Output::Blur).then(|| open.doc.start_whole_job(li_ai_doc::JobKind::Cutout));
         let settings = self.clone();
@@ -179,7 +180,7 @@ impl Job for Cutout {
                     });
                     Outcome::Patch { doc: key, job, patch: image, recipe }
                 }
-                None => Outcome::Image { name: format!("{stem} - {}", settings.output.label()), image },
+                None => Outcome::Image { name: format!("{stem} - {}", settings.output.label()), image, from },
             })
         }))
     }

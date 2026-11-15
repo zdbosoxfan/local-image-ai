@@ -58,7 +58,7 @@ pub fn save(open: &OpenDoc, mode: SaveMode, disclose_ai: bool) -> anyhow::Result
 fn save_with(open: &OpenDoc, mode: SaveMode, disclose_ai: bool, trash: impl FnOnce(&Path) -> std::io::Result<PathBuf>) -> anyhow::Result<PathBuf> {
     let (format, target) = match (mode, &open.path) {
         (SaveMode::Copy, Some(path)) => (source_format(path)?, copy_path(path)?),
-        (SaveMode::Copy, None) => (Format::Png, new_file_path(&open.name)?),
+        (SaveMode::Copy, None) => new_file(&open.name, open.made_from.as_deref())?,
         (SaveMode::Overwrite, Some(path)) => {
             if !open.doc.base().warnings.is_empty() {
                 anyhow::bail!("This file holds more than one image or is damaged; saving over it would lose the rest. Save a copy instead.");
@@ -124,11 +124,21 @@ fn copy_stem(name: &str) -> &str {
     unnumbered.strip_suffix(COPY_SUFFIX).unwrap_or(name)
 }
 
-/// Where an image with no original (generated or upscaled) is saved: the Pictures folder, as PNG.
-fn new_file_path(name: &str) -> anyhow::Result<PathBuf> {
-    let dir = dirs::picture_dir().or_else(dirs::home_dir).context("no Pictures or home folder to save in")?;
-    let stem = Path::new(name).file_stem().map_or_else(|| "image".into(), |s| s.to_string_lossy());
-    free_path(&dir, &stem, ".png")
+/// The format and path of a copy of an image with no original: beside the photo it was made from,
+/// else in the Pictures folder, in the format its name ends with, else PNG.
+fn new_file(name: &str, made_from: Option<&Path>) -> anyhow::Result<(Format, PathBuf)> {
+    let dir = match made_from.and_then(Path::parent) {
+        Some(dir) => dir.to_owned(),
+        None => dirs::picture_dir().or_else(dirs::home_dir).context("no Pictures or home folder to save in")?,
+    };
+    let name = Path::new(name);
+    let stem = name.file_stem().map_or_else(|| "image".into(), |s| s.to_string_lossy());
+    let named = name.extension().and_then(OsStr::to_str).and_then(|ext| match photocraft_codecs::from_extension(ext) {
+        Some(format @ (Format::Tiff | Format::Jpeg | Format::Png | Format::WebP)) => Some((format, format!(".{ext}"))),
+        _ => None,
+    });
+    let (format, ext) = named.unwrap_or((Format::Png, ".png".into()));
+    Ok((format, free_path(&dir, &stem, &ext)?))
 }
 
 fn free_path(dir: &Path, stem: &str, ext: &str) -> anyhow::Result<PathBuf> {

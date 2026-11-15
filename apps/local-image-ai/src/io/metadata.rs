@@ -105,14 +105,18 @@ pub(super) fn jpeg_with_resources(jpeg: &[u8], resources: &[u8]) -> anyhow::Resu
     Ok(out)
 }
 
-/// The IPTC DigitalSourceType of `open` as saved, or `None` when no AI touched it: a document
-/// with no original was made by a job, and one with a visible AI layer is a composite.
+/// The IPTC DigitalSourceType of `open` as saved, or `None` when no AI touched it. A document a
+/// job made from nothing is generated; one made from a photo, or with a visible AI layer, is a
+/// composite.
 pub(super) fn ai_source(open: &OpenDoc) -> Option<&'static str> {
-    if open.path.is_none() {
-        return Some(GENERATED);
+    match (&open.path, &open.made_from) {
+        (None, None) => Some(GENERATED),
+        (None, Some(_)) => Some(COMPOSITE),
+        (Some(_), _) => {
+            let ai_layer = open.doc.layers().iter().any(|l| l.visible && l.opacity > 0.0 && l.kind != li_ai_doc::JobKind::QuickHeal);
+            ai_layer.then_some(COMPOSITE)
+        }
     }
-    let ai_layer = open.doc.layers().iter().any(|l| l.visible && l.opacity > 0.0 && l.kind != li_ai_doc::JobKind::QuickHeal);
-    ai_layer.then_some(COMPOSITE)
 }
 
 /// `xmp` (or a new packet) stating `source` as its DigitalSourceType, everything else unchanged.

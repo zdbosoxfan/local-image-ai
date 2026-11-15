@@ -30,11 +30,22 @@ const HISTORY_BYTES: usize = 8 << 30;
 pub struct OpenDoc {
     /// Names this document's canvas textures and the results meant for it; never reused.
     pub key: u64,
-    /// Where it came from; `None` for a generated or upscaled image that has not been saved.
+    /// The file it was opened from, which Save over replaces; saving a copy never changes it.
+    /// `None` for an image a job made.
     pub path: Option<PathBuf>,
+    /// For an image a job made from a photo, such as an upscale: that photo. Copies are saved
+    /// beside it, and the AI disclosure calls the image a composite rather than generated.
+    pub made_from: Option<PathBuf>,
     /// The tab title.
     pub name: String,
     pub doc: Document,
+}
+
+impl OpenDoc {
+    /// The photo on disk this image is, or was made from.
+    pub fn source(&self) -> Option<&Path> {
+        self.path.as_deref().or(self.made_from.as_deref())
+    }
 }
 
 pub struct AppState {
@@ -84,7 +95,7 @@ impl AppState {
         let doc = Document::open(image, HISTORY_BYTES)?;
         let key = self.next_key;
         self.next_key += 1;
-        self.docs.push(OpenDoc { key, path, name, doc });
+        self.docs.push(OpenDoc { key, path, made_from: None, name, doc });
         self.active = self.docs.len() - 1;
         Ok(())
     }
@@ -110,7 +121,12 @@ impl AppState {
                     open.doc.attach_result(job, patch, recipe)?;
                 }
             }
-            Outcome::Image { name, image } => self.add_doc(name, None, image)?,
+            Outcome::Image { name, image, from } => {
+                self.add_doc(name, None, image)?;
+                if let Some(open) = self.doc_mut() {
+                    open.made_from = from;
+                }
+            }
             Outcome::Kept => {}
         }
         Ok(())
@@ -122,8 +138,8 @@ pub enum Outcome {
     /// A result for the selection `job` froze: it becomes a candidate on that selection's layer in
     /// the document whose [`OpenDoc::key`] is `doc`.
     Patch { doc: u64, job: li_ai_doc::Job, patch: Image, recipe: Value },
-    /// A new image, opened as its own document.
-    Image { name: String, image: Image },
+    /// A new image, opened as its own document; `from` is the photo it was made from, if any.
+    Image { name: String, image: Image, from: Option<PathBuf> },
     /// The job kept its results to show them itself, as Generate keeps drafts for the user to pick.
     Kept,
 }
@@ -193,13 +209,9 @@ impl App {
     }
 
     /// Writes the active document flattened; returns where it went.
-    pub fn save(&mut self, mode: SaveMode) -> anyhow::Result<PathBuf> {
+    pub fn save(&self, mode: SaveMode) -> anyhow::Result<PathBuf> {
         let open = self.state.doc().ok_or_else(|| anyhow::anyhow!("open an image first"))?;
-        let path = io::save(open, mode, self.state.settings.ai_disclosure)?;
-        if let Some(open) = self.state.doc_mut() {
-            open.path = Some(path.clone());
-        }
-        Ok(path)
+        io::save(open, mode, self.state.settings.ai_disclosure)
     }
 
     /// Starts the active job unless one is running; a job that cannot start says why in `last`.

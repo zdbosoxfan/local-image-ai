@@ -253,7 +253,7 @@ impl Autosave {
             Base::Source { path, len, modified } => json!({ "source": path, "len": len, "modified": modified.to_string() }),
             Base::Written(file) => json!({ "file": file }),
         };
-        Ok(json!({ "name": open.name, "path": open.path, "base": base, "layers": layer_values }))
+        Ok(json!({ "name": open.name, "path": open.path, "made_from": open.made_from, "base": base, "layers": layer_values }))
     }
 
     fn patch_file(&mut self, patch: &Arc<Image>) -> anyhow::Result<String> {
@@ -332,7 +332,9 @@ fn restore_doc(dir: &Path, manifest: &Path, state: &mut AppState) -> anyhow::Res
     };
     let path = m["path"].as_str().map(PathBuf::from);
     state.add_doc(text(&m["name"])?, path, image)?;
-    let rebuilt = rebuild_layers(dir, &m["layers"], state.docs.last_mut().map(|d| &mut d.doc).context("no document")?);
+    let open = state.docs.last_mut().context("no document")?;
+    open.made_from = m["made_from"].as_str().map(PathBuf::from);
+    let rebuilt = rebuild_layers(dir, &m["layers"], &mut open.doc);
     if rebuilt.is_err() {
         state.docs.pop();
         state.active = state.docs.len().saturating_sub(1);

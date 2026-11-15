@@ -377,7 +377,7 @@ mod tests {
             }
         }
         let image = Image::from_u8(8, 8, ChannelLayout::Rgb, vec![0; 8 * 8 * 3]).unwrap();
-        let mut open = OpenDoc { key: 0, path: None, name: "synthetic".into(), doc: Document::open(image, 1 << 20).unwrap() };
+        let mut open = OpenDoc { key: 0, path: None, made_from: None, name: "synthetic".into(), doc: Document::open(image, 1 << 20).unwrap() };
         let (mut view, mut tool) = (View::new(None), Recording::default());
         let ctx = egui::Context::default();
         for hand in [true, false] {
