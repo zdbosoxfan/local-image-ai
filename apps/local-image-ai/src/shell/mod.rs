@@ -153,6 +153,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         });
         let AppState { docs, active, tools: selection_tools, .. } = state;
         let Some(open) = docs.get_mut(*active) else { return };
+        if !tools.is_empty() {
+            selection_tools.keys(ui.ctx(), tools, &mut open.doc);
+        }
         // Hand only stops the tool's pointer input: the selection stays drawn while the user pans.
         let tool = tools.contains(&selection_tools.active).then(|| selection_tools.active_mut());
         shell.view.show(ui, open, tool, shell.hand);

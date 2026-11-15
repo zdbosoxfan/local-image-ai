@@ -2,5 +2,6 @@
 
 mod io;
 mod models;
+mod select;
 mod shell;
 mod status;

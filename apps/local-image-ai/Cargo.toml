@@ -13,6 +13,7 @@ anyhow.workspace = true
 dirs.workspace = true
 eframe = { workspace = true, features = ["wgpu", "accesskit", "wayland", "x11"] }
 egui.workspace = true
+image.workspace = true
 li-ai.workspace = true
 li-ai-doc = { path = "../../crates/li-ai-doc" }
 li-ai-ui = { path = "../../crates/li-ai-ui" }
