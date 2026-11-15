@@ -1,14 +1,15 @@
 //! Whether a model file's outputs may be used for paid client work. One table of licences
-//! (`families/licences.json`) and the `licence_id`s on the built-in profiles' presets, components,
-//! file variants and families decide it. Only built-in data counts: a downloaded or user-edited
-//! profile can never clear a file. A run is as open as its strictest file.
+//! (`families/licences.json`, with the official file names it lists) and the `licence_id`s on the
+//! built-in profiles' presets and components decide it. Only built-in data counts: a downloaded or
+//! user-edited profile can never clear a file. Main weights count only as a pinned file or an
+//! official file name; a fine-tune or merge named like a known family is unreviewed, since its
+//! name cannot show what it was trained on or merged with. A run is as open as its strictest file.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-use crate::arch::FileKind;
 use crate::family::{FileSpec, Registry, Role};
 
 /// The client-work verdict for a file.
@@ -58,6 +59,14 @@ struct Table {
     licences: BTreeMap<String, Licence>,
     /// On-device model id (`li_seg::MODELS`) → licence id.
     on_device: BTreeMap<String, String>,
+    /// File names published in an official release, for files Local Image does not pin.
+    official: Vec<Official>,
+}
+
+#[derive(Deserialize)]
+struct Official {
+    licence: String,
+    names: Vec<String>,
 }
 
 struct Index {
@@ -132,7 +141,7 @@ fn licence_ids<'a>(ix: &'a Index, file: &FileSpec) -> Vec<&'a str> {
             return ids;
         }
     }
-    let pins: Vec<&str> = families
+    families
         .iter()
         .flat_map(|f| f.models.iter().flat_map(|m| &m.presets))
         .filter(|p| p.files.iter().any(pinned))
@@ -143,21 +152,6 @@ fn licence_ids<'a>(ix: &'a Index, file: &FileSpec) -> Vec<&'a str> {
                 .filter(|m| m.name.eq_ignore_ascii_case(name) && (file.sha256.is_empty() || m.sha256.eq_ignore_ascii_case(&file.sha256)))
                 .filter_map(|m| m.licence_id.as_deref()),
         )
-        .collect();
-    if !pins.is_empty() || !matches!(file.role, Role::Unet | Role::Checkpoint) {
-        return pins;
-    }
-    // Main weights someone installed: a known variant's name pattern, else the family the name
-    // identifies.
-    let variants: Vec<&str> = families
-        .iter()
-        .flat_map(|f| &f.file_overrides)
-        .filter(|o| o.patterns.iter().any(|p| crate::inventory::pattern_matches(p, name)))
-        .filter_map(|o| o.licence_id.as_deref())
-        .collect();
-    if !variants.is_empty() {
-        return variants;
-    }
-    let arch = crate::identify::identify(name, FileKind::DiffusionModel, None, &ix.registry).arch;
-    arch.and_then(|id| ix.registry.family(&id)).and_then(|f| f.licence_id.as_deref()).into_iter().collect()
+        .chain(ix.table.official.iter().filter(|o| o.names.iter().any(|n| n.eq_ignore_ascii_case(name))).map(|o| o.licence.as_str()))
+        .collect()
 }

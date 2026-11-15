@@ -57,8 +57,7 @@
         "references": 1,
         "inpaint": true,
         "negative_prompt": true
-      },
-      "licence_id": "apache-2.0"
+      }
     }
   ],
   "models": []

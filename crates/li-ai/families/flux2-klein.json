@@ -152,14 +152,7 @@
           },
           "licence_id": "apache-2.0"
         }
-      ],
-      "licence_id": "flux-non-commercial-2.1"
-    },
-    {
-      "patterns": [
-        "klein*4b"
-      ],
-      "licence_id": "apache-2.0"
+      ]
     }
   ],
   "models": [

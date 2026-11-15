@@ -403,8 +403,6 @@ pub struct FileOverride {
     /// Replace the family's components of the same role (a 9B file's larger text encoder).
     pub components: Option<Vec<Component>>,
     pub engine: Option<Engine>,
-    /// The record in `licences.json` covering main weights whose name matches `patterns`.
-    pub licence_id: Option<String>,
 }
 
 /// A tensor shape condition on logical shapes ([`crate::identify::logical_shape`]): `axis` is
@@ -541,8 +539,6 @@ pub struct Family {
     pub template: Option<TemplatePolish>,
     pub license_summary: Option<String>,
     pub commercial: Commercial,
-    /// The record in `licences.json` covering main weights identified as this family.
-    pub licence_id: Option<String>,
 }
 
 impl Family {
