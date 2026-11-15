@@ -381,17 +381,7 @@ pub fn hue_stops() -> Vec<Color32> {
 
 /// A compact labelled dropdown in the studio style.
 pub fn dropdown<T: PartialEq + Clone>(ui: &mut Ui, id: &str, current: &mut T, options: &[(T, &str)], width: f32) -> bool {
-    let label = options.iter().find(|(v, _)| v == current).map(|(_, l)| tl!(l)).unwrap_or("—");
-    let mut changed = false;
-    dropdown_menu(ui, id, label, width, |ui| {
-        for (v, l) in options {
-            if ui.selectable_label(v == current, tl!(l)).clicked() {
-                *current = v.clone();
-                changed = true;
-            }
-        }
-    });
-    changed
+    li_ui_kit::widgets::dropdown(ui, id, current, options, width, li_i18n::t)
 }
 
 /// The same dropdown shell for grouped choices with icons, hints and trailing actions.
