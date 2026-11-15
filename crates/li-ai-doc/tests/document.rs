@@ -195,6 +195,26 @@ fn try_again_adds_a_candidate_on_the_same_mask_and_undo_takes_it_back() {
 }
 
 #[test]
+fn try_again_repairs_the_image_under_its_layer_not_its_own_result() {
+    let original = base(16, 16, ChannelLayout::Rgb, SampleType::U8);
+    let mut doc = Document::open(original.clone(), CAP).expect("supported base");
+    paint(&mut doc, rect(2, 2, 4, 4));
+    let job = doc.start_job(JobKind::Remove).expect("mask painted");
+    let below = doc.attach_result(job, patch(4, 4, 1), json!({})).expect("patch fits");
+    doc.clear_mask();
+    paint(&mut doc, rect(8, 8, 4, 4));
+    let job = doc.start_job(JobKind::Remove).expect("mask painted");
+    let above = doc.attach_result(job, patch(4, 4, 2), json!({})).expect("patch fits");
+
+    assert_eq!(doc.flatten_below(below).expect("layer exists"), original);
+    let under_above = doc.flatten_below(above).expect("layer exists");
+    assert_ne!(under_above, original, "the layer under it shows");
+    assert_ne!(under_above, doc.flatten(), "its own result does not");
+    doc.discard_layer(above).expect("layer exists");
+    assert_eq!(doc.flatten_below(above), Err(Error::NoLayer));
+}
+
+#[test]
 fn a_retry_finishing_after_its_layer_was_discarded_becomes_a_new_layer() {
     let mut doc = Document::open(base(16, 16, ChannelLayout::Rgb, SampleType::U8), CAP).expect("supported base");
     paint(&mut doc, rect(4, 4, 5, 5));
