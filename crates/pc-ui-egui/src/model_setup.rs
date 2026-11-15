@@ -401,10 +401,7 @@ fn notice_new_models(app: &mut PhotocraftApp) {
     }
 }
 
-/// The issue's sentence in the UI language.
-pub(crate) fn sentence(i: &Issue) -> String {
-    modelsetup::issue::fill(li_i18n::t(i.template()), &i.args)
-}
+pub(crate) use li_ai_ui::sentence;
 
 /// How a status reads: chip icon, text and tone.
 pub(crate) fn chip(status: Status) -> (&'static str, &'static str, Tone) {

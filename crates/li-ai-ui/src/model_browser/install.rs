@@ -2,9 +2,9 @@
 //! card that offers several, chosen to fit the GPU, and its optional files, ticked by hand) and the
 //! download, which for a template ends by setting its model up to run through that template.
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use std::cell::RefCell;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,8 +16,9 @@ use li_ai::settings::AiSettings;
 use serde_json::Value;
 
 use super::{Slot, Spawn, config, first_line, human, request_repaint, with};
-use crate::theme::Tokens;
-use crate::widgets;
+use li_ui_kit::theme::Tokens;
+
+use crate::{services, widgets};
 
 #[derive(Default)]
 pub(super) struct InstallRun {
@@ -86,19 +87,22 @@ impl Confirm {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! { static TEST_PLAN: RefCell<Option<Plan>> = const { RefCell::new(None) }; }
 
-#[cfg(test)]
-pub(crate) struct TestPlanGuard;
-#[cfg(test)]
+/// Clears the plan [`test_install_plan`] set when dropped.
+#[cfg(any(test, feature = "test-support"))]
+pub struct TestPlanGuard;
+#[cfg(any(test, feature = "test-support"))]
 impl Drop for TestPlanGuard {
     fn drop(&mut self) {
         TEST_PLAN.with(|plan| *plan.borrow_mut() = None);
     }
 }
-#[cfg(test)]
-pub(crate) fn test_install_plan(plan: Plan) -> TestPlanGuard {
+/// The next install confirmation plans `plan` instead of asking ComfyUI and the network, and
+/// no card counts as installed.
+#[cfg(any(test, feature = "test-support"))]
+pub fn test_install_plan(plan: Plan) -> TestPlanGuard {
     TEST_PLAN.with(|next| *next.borrow_mut() = Some(plan));
     with(|s| s.installed = Some((std::time::Instant::now(), Arc::new(HashSet::new()))));
     TestPlanGuard
@@ -108,10 +112,10 @@ pub(crate) fn test_install_plan(plan: Plan) -> TestPlanGuard {
 /// precision that fits this GPU, by the files' sizes), the optional files `extras` names, and for
 /// a template its workflow.
 fn start_plan(item: Item, variant: Option<String>, extras: Vec<String>, spawn: Spawn) -> Slot<Result<Planned, String>> {
-    let gpu = crate::ai_ui::status().gpu;
+    let gpu = services().status().gpu;
     let blackwell = gpu.as_ref().is_some_and(|g| li_ai::companions::runtime().gpu_generation(&g.name) == Some("blackwell"));
     let vram = gpu.map(|g| g.vram_total).filter(|v| *v > 0);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(plan) = TEST_PLAN.with(|next| next.borrow_mut().take()) {
         let variant = variant.or_else(|| browser::hf::default_variant(&item, blackwell, vram));
         let optional = browser::hf::optional_files(&item, variant.as_deref());
@@ -143,7 +147,7 @@ fn start_plan(item: Item, variant: Option<String>, extras: Vec<String>, spawn: S
                 let checked = li_ai::modelsetup::fixes::plan_template(&item, &cfg, &net, &server, &extras)?;
                 let Some(mut plan) = checked.plan else {
                     let why: Vec<String> =
-                        checked.issues.iter().filter(|i| i.severity == li_ai::modelsetup::issue::Severity::Blocker).map(crate::model_setup::sentence).collect();
+                        checked.issues.iter().filter(|i| i.severity == li_ai::modelsetup::issue::Severity::Blocker).map(crate::sentence).collect();
                     anyhow::bail!("{}", why.join("\n"));
                 };
                 if plan.license.is_empty() {
@@ -225,8 +229,7 @@ fn start_install(item: Item, plan: Plan, template: Option<Value>, settings: &AiS
                 Err(e) => x.error = Some(first_line(&format!("{e:#}"))),
             }
         }
-        crate::generate_ui::reload_customs();
-        crate::ai_ui::refresh();
+        services().models_installed();
         request_repaint();
     };
     if let Err(error) = spawn(std::thread::Builder::new().name("model-install".into()), Box::new(work)) {
@@ -405,7 +408,7 @@ pub(super) fn confirm_window(ctx: &egui::Context, t: &Tokens) {
             }
         }
     });
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     ctx.data_mut(|data| data.insert_temp(egui::Id::new("browser-confirm-rect"), modal.response.rect));
     close |= modal.is_top_modal && !modal.any_popup_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     with(|s| {
@@ -436,8 +439,7 @@ mod spawn_tests {
 
     #[test]
     fn plan_thread_failure_completes_with_error() {
-        let _lock = crate::ai_ui::AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = Some(crate::ai_ui::EngineStatus::default()));
+        let _lock = crate::testing::engine(crate::EngineStatus::default());
         let slot = start_plan(Item::default(), None, Vec::new(), fail_spawn);
         assert!(matches!(&*slot.lock().unwrap(), Some(Err(error)) if error == "worker thread unavailable"), "planning must leave the loading state");
     }

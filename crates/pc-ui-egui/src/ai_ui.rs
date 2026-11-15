@@ -97,39 +97,7 @@ impl Default for AiOptions {
 
 // Engine status
 
-/// What we know about the AI engine (ComfyUI), refreshed by a background poller.
-#[derive(Clone, Debug, Default)]
-pub struct EngineStatus {
-    /// A check has completed at least once.
-    pub checked: bool,
-    pub connected: bool,
-    pub host: String,
-    pub gpu: Option<li_ai::setup::Gpu>,
-    /// Per preset id (`model:variant`): ready, or why not.
-    pub presets: BTreeMap<String, Result<(), String>>,
-    pub error: String,
-    /// ComfyUI was started by us and is still loading.
-    pub starting: bool,
-    /// The sampler limits the connected ComfyUI reports (steps, guidance, denoise).
-    pub limits: Option<li_ai::comfy::SamplerLimits>,
-    pub object_info: Option<Arc<li_ai::comfy::ObjectInfo>>,
-    /// The version ComfyUI reports (`0.42.5`; empty when it doesn't say).
-    pub comfyui_version: String,
-    /// Model setup for this server: new models, models to re-check, each model's status.
-    pub setup: li_ai::modelsetup::summary::Summary,
-}
-
-impl EngineStatus {
-    pub fn ready(&self, model: ModelId, variant: &str) -> Result<(), String> {
-        if !self.connected {
-            return Err(if self.starting { tl!("The AI engine is starting…").into() } else { tl!("The AI engine (ComfyUI) is not running.").into() });
-        }
-        self.presets.get(&format!("{}:{variant}", model.key())).cloned().unwrap_or_else(|| Err(tl!("Checking models…").into()))
-    }
-    pub fn any_ready(&self) -> bool {
-        self.connected && self.presets.values().any(Result::is_ok)
-    }
-}
+pub use li_ai_ui::EngineStatus;
 
 /// The ComfyUI process Local Image started (never one the user started themselves). Kept outside
 /// [`Shared`] so quitting can stop it without starting the status poller.

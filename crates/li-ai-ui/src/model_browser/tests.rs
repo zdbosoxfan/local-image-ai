@@ -24,7 +24,7 @@ fn card_harness(item: Item, run: Option<InstallRun>) -> egui_kittest::Harness<'s
     let mut h = egui_kittest::Harness::builder().with_size(vec2(320.0, 420.0)).build_ui_state(
         move |ui, s: &mut State| {
             if !initialized {
-                PhotocraftApp::setup_context(ui.ctx(), crate::theme::ThemeKind::Studio);
+                crate::testing::setup(ui.ctx());
                 initialized = true;
                 ui.ctx().request_repaint();
                 return;
@@ -40,10 +40,7 @@ fn card_harness(item: Item, run: Option<InstallRun>) -> egui_kittest::Harness<'s
 #[test]
 fn template_cards_say_when_comfyui_is_too_old_and_offer_set_up_after_install() {
     use egui_kittest::kittest::Queryable;
-    let _lock = crate::ai_ui::AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    crate::model_setup::record_actions();
-    let st = crate::ai_ui::EngineStatus { connected: true, checked: true, comfyui_version: "0.38.0".into(), ..Default::default() };
-    crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = Some(st));
+    let _lock = crate::testing::engine(crate::EngineStatus { connected: true, checked: true, comfyui_version: "0.38.0".into(), ..Default::default() });
     let item = Item {
         id: "template:image_moss_image_t2i".into(),
         title: "MOSS-Image: Text to Image".into(),
@@ -61,17 +58,14 @@ fn template_cards_say_when_comfyui_is_too_old_and_offer_set_up_after_install() {
     assert!(h.query_by_label("Needs ComfyUI 0.41.3").is_none());
     h.get_by_label("Set up and test").click();
     h.run_steps(2);
-    assert!(crate::model_setup::is_open());
-    assert_eq!(crate::model_setup::selected().as_deref(), Some("unet:moss_image_sft_int8_convrot.safetensors"));
+    assert_eq!(crate::testing::set_up_calls(), ["unet:moss_image_sft_int8_convrot.safetensors"]);
 }
 
 #[test]
 fn a_card_with_several_precisions_installs_only_the_one_chosen() {
     use egui_kittest::kittest::Queryable;
-    let _lock = crate::ai_ui::AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let gpu = li_ai::setup::Gpu { name: "NVIDIA GeForce RTX 4090".into(), vram_total: 24_000_000_000, vram_used: None, utilization: None };
-    let st = crate::ai_ui::EngineStatus { connected: true, checked: true, gpu: Some(gpu), ..Default::default() };
-    crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = Some(st));
+    let _lock = crate::testing::engine(crate::EngineStatus { connected: true, checked: true, gpu: Some(gpu), ..Default::default() });
     let file = |name: &str, folder: &str| browser::CatalogFile { name: name.into(), folder: folder.into(), ..Default::default() };
     let item = Item {
         id: "hf:Comfy-Org/flux3".into(),
@@ -94,7 +88,7 @@ fn a_card_with_several_precisions_installs_only_the_one_chosen() {
     let mut initialized = false;
     let mut h = egui_kittest::Harness::builder().with_size(vec2(700.0, 500.0)).build_ui(move |ui| {
         if !initialized {
-            PhotocraftApp::setup_context(ui.ctx(), crate::theme::ThemeKind::Studio);
+            crate::testing::setup(ui.ctx());
             initialized = true;
             ui.ctx().request_repaint();
             return;
@@ -133,12 +127,13 @@ fn ds_finding_installed_names_are_cached_across_repaints() {
 
 #[test]
 fn ds2_restoration_cards_supersede_pending_catalogue_fetch() {
+    let _lock = crate::testing::engine(crate::EngineStatus::default());
     let mut state = State { nav: Nav::Family("restoration".into()), fetch: Some(Arc::new(Mutex::new(None))), ..Default::default() };
     let old_fetch = state.fetch.clone().unwrap();
     let mut initialized = false;
     let mut h = egui_kittest::Harness::builder().with_size(vec2(1000.0, 700.0)).build_ui(move |ui| {
         if !initialized {
-            PhotocraftApp::setup_context(ui.ctx(), crate::theme::ThemeKind::Studio);
+            crate::testing::setup(ui.ctx());
             initialized = true;
             ui.ctx().request_repaint();
             return;

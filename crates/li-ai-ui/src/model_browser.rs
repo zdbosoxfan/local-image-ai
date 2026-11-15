@@ -20,15 +20,15 @@ use li_ai::browser::{self, Cache, Config, HttpNet, Item, Kind, Net, Query, Sourc
 use li_ai::settings::AiSettings;
 use serde_json::Value;
 
-use crate::PhotocraftApp;
-use crate::theme::Tokens;
-use crate::widgets;
+use li_ui_kit::theme::Tokens;
+
+use crate::{Host, Removal, services, widgets};
 
 mod install;
 
-#[cfg(test)]
-pub(crate) use install::test_install_plan;
 use install::{Confirm, InstallRun, confirm_window};
+#[cfg(any(test, feature = "test-support"))]
+pub use install::{TestPlanGuard, test_install_plan};
 
 #[derive(Clone, Debug, PartialEq)]
 enum Nav {
@@ -104,8 +104,9 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
 const SOURCES: [(Source, &str); 4] =
     [(Source::HuggingFace, "Hugging Face"), (Source::Civitai, "Civitai"), (Source::Template, "Templates"), (Source::Community, "Community")];
 
+/// The browser on three synthetic cards, for the offscreen snapshot example.
 #[cfg(feature = "snapshot-fixtures")]
-pub(crate) fn snapshot_scene() {
+pub fn snapshot_scene() {
     with(|s| {
         *s = State { open: true, ..Default::default() };
         s.loaded = Some((s.nav.clone(), s.kind, s.search.clone(), s.sources));
@@ -144,7 +145,8 @@ pub fn open() {
     with(|s| s.open = true);
 }
 
-pub(crate) fn open_restoration() {
+/// Opens it on the restoration family.
+pub fn open_restoration() {
     with(|s| {
         s.open = true;
         s.kind = Kind::Model;
@@ -197,9 +199,9 @@ pub fn is_open() -> bool {
 
 /// The sources' configuration: the AI settings' tokens, and the connected ComfyUI's own
 /// (version-matched) copy of the official templates.
-pub(crate) fn config() -> Config {
+pub fn config() -> Config {
     let mut cfg = Config::from_env(&AiSettings::load());
-    let st = crate::ai_ui::status();
+    let st = services().status();
     if st.connected && std::env::var("LOCAL_IMAGE_TEMPLATES_BASE").is_err() {
         cfg.templates = format!("http://{}/templates", st.host);
     }
@@ -207,7 +209,7 @@ pub(crate) fn config() -> Config {
 }
 
 fn gpu_gb() -> Option<f32> {
-    crate::ai_ui::status().gpu.map(|g| g.vram_total as f32 / 1e9).filter(|v| *v > 0.5)
+    services().status().gpu.map(|g| g.vram_total as f32 / 1e9).filter(|v| *v > 0.5)
 }
 
 fn query(s: &State) -> Query {
@@ -290,7 +292,7 @@ static CTX: Mutex<Option<egui::Context>> = Mutex::new(None);
 
 /// Installed models and LoRAs as cards (no network).
 fn installed_items(kind: Kind) -> Vec<Item> {
-    let st = crate::ai_ui::status();
+    let st = services().status();
     match kind {
         Kind::Model => li_ai::catalog::catalog()
             .models
@@ -341,14 +343,13 @@ fn model_dir() -> std::path::PathBuf {
 
 /// What removing an Installed card takes out, when its files are in the model folder: a curated
 /// model's downloaded presets, or the one file of a model or LoRA ComfyUI found.
-fn removal_for(item: &Item) -> Option<crate::ai_ui::RemoveTarget> {
-    use crate::ai_ui::RemoveTarget;
+fn removal_for(item: &Item) -> Option<Removal> {
     if AiSettings::load().is_remote() || item.source != Some(Source::Installed) {
         return None;
     }
     let dir = model_dir();
     if let Some(name) = item.id.strip_prefix("installed-lora:") {
-        return li_ai::download::listed_file(&dir, &["loras"], name).map(|_| RemoveTarget::Listed { folders: vec!["loras"], name: name.to_owned() });
+        return li_ai::download::listed_file(&dir, &["loras"], name).map(|_| Removal::Listed { folders: vec!["loras"], name: name.to_owned() });
     }
     let key = item.id.strip_prefix("installed:")?;
     let m = li_ai::catalog::ModelId::from_key(key)?;
@@ -356,14 +357,14 @@ fn removal_for(item: &Item) -> Option<crate::ai_ui::RemoveTarget> {
     if info.origin == li_ai::catalog::Origin::Profile {
         let ids: Vec<String> =
             li_ai::catalog::presets_for(m).filter(|p| li_ai::download::missing_files(&dir, p).len() < p.files.len()).map(|p| p.id()).collect();
-        return (!ids.is_empty()).then_some(RemoveTarget::Presets(ids));
+        return (!ids.is_empty()).then_some(Removal::Presets(ids));
     }
     let (folders, name): (Vec<&'static str>, &str) = match key.split_once(':')? {
         ("ckpt", n) => (vec!["checkpoints"], n),
         ("unet", n) => (vec!["diffusion_models", "unet", "unet_gguf"], n),
         _ => return None,
     };
-    li_ai::download::listed_file(&dir, &folders, name).map(|_| RemoveTarget::Listed { folders, name: name.to_owned() })
+    li_ai::download::listed_file(&dir, &folders, name).map(|_| Removal::Listed { folders, name: name.to_owned() })
 }
 
 /// File names ComfyUI already has (main models and LoRAs), by base name.
@@ -410,7 +411,7 @@ fn is_installed(item: &Item, names: &HashSet<String>) -> bool {
 fn load_preview(url: String) -> Slot<Option<egui::ColorImage>> {
     let slot: Slot<Option<egui::ColorImage>> = Arc::new(Mutex::new(None));
     let out = slot.clone();
-    let _ = std::thread::Builder::new().name("model-preview".into()).spawn(move || {
+    let spawned = std::thread::Builder::new().name("model-preview".into()).spawn(move || {
         let net = HttpNet::new(config());
         let cache = Cache::new(Cache::default_dir().join("previews"));
         let img = cache.fetch(&net, &url, true).ok().and_then(|(b, _)| image::load_from_memory(&b).ok()).map(|i| {
@@ -422,6 +423,13 @@ fn load_preview(url: String) -> Slot<Option<egui::ColorImage>> {
         }
         request_repaint();
     });
+    // A preview that cannot start shows the placeholder instead of loading for ever.
+    if let Err(error) = spawned {
+        log::warn!("model preview: {error}");
+        if let Ok(mut o) = slot.lock() {
+            *o = Some(None);
+        }
+    }
     slot
 }
 
@@ -434,7 +442,7 @@ fn start_profile_update(spawn: Spawn) -> Slot<Result<li_ai::family::UpdateReport
         let r = li_ai::family::update_from(&|u| net.get(u), &base, &li_ai::family::cache_dir()).map_err(|e| first_line(&format!("{e:#}")));
         if matches!(&r, Ok(v) if !v.updated.is_empty() || !v.kept_user.is_empty()) {
             li_ai::family::reload();
-            crate::ai_ui::refresh();
+            services().refresh();
         }
         if let Ok(mut o) = out.lock() {
             *o = Some(r);
@@ -476,7 +484,7 @@ fn profile_report(r: &li_ai::family::UpdateReport) -> String {
 fn needs_newer_comfy(item: &Item) -> Option<String> {
     use li_ai::template::index::Version;
     let need = Version::parse(item.min_comfyui.as_deref()?)?;
-    let have = Version::parse(&crate::ai_ui::status().comfyui_version)?;
+    let have = Version::parse(&services().status().comfyui_version)?;
     (have < need).then(|| need.to_string())
 }
 
@@ -542,7 +550,7 @@ fn capability_tags(item: &Item) -> Vec<String> {
 }
 
 /// The window (call every frame).
-pub fn window(app: &mut PhotocraftApp, ctx: &egui::Context) {
+pub fn window(host: &mut dyn Host, ctx: &egui::Context) {
     if !is_open() {
         return;
     }
@@ -555,7 +563,7 @@ pub fn window(app: &mut PhotocraftApp, ctx: &egui::Context) {
     let mut open = true;
     let screen = ctx.content_rect().size();
     let size = vec2((screen.x - 160.0).clamp(640.0, 1120.0), (screen.y - 200.0).clamp(380.0, 680.0));
-    if crate::restoration_ui::model_browser_is_modal(app) || app.ui.dialogs.iter().any(|dialog| crate::prefs_ui::is_preferences(&dialog.fields)) {
+    if host.browser_is_modal() {
         let modal = egui::Modal::new(egui::Id::new("restoration-model-browser")).backdrop_color(Color32::TRANSPARENT).show(ctx, |ui| {
             ui.set_width(size.x);
             ui.horizontal(|ui| {
@@ -566,9 +574,9 @@ pub fn window(app: &mut PhotocraftApp, ctx: &egui::Context) {
                     }
                 });
             });
-            ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| browser_content(app, ui, &t));
+            ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| browser_content(host, ui, &t));
         });
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         ctx.data_mut(|data| data.insert_temp(egui::Id::new("restoration-model-browser-rect"), modal.response.rect));
         if modal.is_top_modal && !modal.any_popup_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             open = false;
@@ -581,7 +589,7 @@ pub fn window(app: &mut PhotocraftApp, ctx: &egui::Context) {
             .frame(egui::Frame::window(&ctx.global_style()).fill(t.card).stroke(Stroke::new(1.0, t.card_border)).inner_margin(egui::Margin::same(0)))
             .open(&mut open)
             .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
-            .show(ctx, |ui| browser_content(app, ui, &t));
+            .show(ctx, |ui| browser_content(host, ui, &t));
     }
     confirm_window(ctx, &t);
     if !open {
@@ -590,12 +598,11 @@ pub fn window(app: &mut PhotocraftApp, ctx: &egui::Context) {
             s.confirm = None;
         });
     }
-    let _ = app;
 }
 
-fn browser_content(app: &mut PhotocraftApp, ui: &mut egui::Ui, t: &Tokens) {
+fn browser_content(host: &mut dyn Host, ui: &mut egui::Ui, t: &Tokens) {
     if with(|s| matches!(&s.nav, Nav::Family(f) if f == "restoration")) && ui.button(tl!("Bring your own model…")).clicked() {
-        crate::restoration_ui::open(app);
+        host.bring_your_own_model();
         close();
     }
     with(|s| body(ui, s, t));
@@ -715,7 +722,7 @@ fn body(ui: &mut egui::Ui, s: &mut State, t: &Tokens) {
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if crate::icons::button(ui, "refresh-cw", 26.0, false, tl!("Refresh")).clicked() {
+                        if widgets::icon_button(ui, "refresh-cw", 26.0, "Refresh").clicked() {
                             s.loaded = None;
                         }
                         if loading {
@@ -862,7 +869,7 @@ fn card(ui: &mut egui::Ui, s: &mut State, t: &Tokens, item: &Item, w: f32, names
             } else {
                 "package"
             };
-            crate::icons::paint(ui, egui::Rect::from_center_size(pr.center() - vec2(0.0, 8.0), vec2(34.0, 34.0)), icon, 30.0, t.text_faint);
+            li_ui_kit::icons::paint(ui, egui::Rect::from_center_size(pr.center() - vec2(0.0, 8.0), vec2(34.0, 34.0)), icon, 30.0, t.text_faint);
             let fam = item
                 .family
                 .as_deref()
@@ -870,7 +877,7 @@ fn card(ui: &mut egui::Ui, s: &mut State, t: &Tokens, item: &Item, w: f32, names
                 .map(|f| f.label.clone())
                 .unwrap_or_else(|| if item.template.is_some() { item.title.clone() } else { tl!("Unknown family").into() });
             let secondary = if t.dark() { t.text_faint } else { t.text_secondary_on_fill };
-            let mut job = egui::text::LayoutJob::simple_singleline(fam, crate::theme::medium(11.0), secondary);
+            let mut job = egui::text::LayoutJob::simple_singleline(fam, li_ui_kit::fonts::medium(11.0), secondary);
             job.wrap = egui::text::TextWrapping::truncate_at_width((pr.width() - 16.0).max(0.0));
             let galley = ui.painter().layout_job(job);
             ui.painter().galley(pr.center() + vec2(-galley.size().x / 2.0, 22.0 - galley.size().y / 2.0), galley, secondary);
@@ -891,7 +898,7 @@ fn card(ui: &mut egui::Ui, s: &mut State, t: &Tokens, item: &Item, w: f32, names
         widgets::overlay_chip(&mut badge_ui, &li_i18n::fmt(tl!("Needs ComfyUI {need}"), &[("need", &need)]), widgets::Tone::Warning).on_hover_text(
             li_i18n::fmt(
                 tl!("This template was made for ComfyUI {need} or newer; this server runs {have}."),
-                &[("need", &need), ("have", &crate::ai_ui::status().comfyui_version)],
+                &[("need", &need), ("have", &services().status().comfyui_version)],
             ),
         );
     }
@@ -921,7 +928,7 @@ fn card(ui: &mut egui::Ui, s: &mut State, t: &Tokens, item: &Item, w: f32, names
         ui.spacing_mut().item_spacing.x = 4.0;
         let meta = |ui: &mut egui::Ui, icon: &str, text: String, tip: &str| {
             let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-            crate::icons::paint(ui, r, icon, 12.0, t.text_faint);
+            li_ui_kit::icons::paint(ui, r, icon, 12.0, t.text_faint);
             ui.label(RichText::new(text).size(11.0).color(t.text_dim)).on_hover_text(tip);
         };
         if let Some(b) = item.total_bytes() {
@@ -960,7 +967,7 @@ fn card(ui: &mut egui::Ui, s: &mut State, t: &Tokens, item: &Item, w: f32, names
                     .desired_width(body.width() - 34.0)
                     .text(li_i18n::fmt(tl!("{done} of {total}"), &[("done", &human(done)), ("total", &human(total))])),
             );
-            if crate::icons::button(ui, "x", 22.0, false, tl!("Stop")).clicked()
+            if widgets::icon_button(ui, "x", 22.0, "Stop").clicked()
                 && let Some(r) = &run
                 && let Ok(r) = r.lock()
             {
@@ -983,17 +990,17 @@ fn card(ui: &mut egui::Ui, s: &mut State, t: &Tokens, item: &Item, w: f32, names
             if let Some(key) = setup
                 && widgets::secondary_button(ui, tl!("Set up and test"), 0.0).clicked()
             {
-                crate::model_setup::open(Some(&key));
+                services().set_up(&key);
             }
         }
         None if installed => {
             ui.label(RichText::new(tl!("Installed")).size(11.5).color(t.accent));
             if let Some(target) = removal_for(item) {
                 let tip = if li_ai::trash::available() { tl!("Remove (moves the files to the Trash)") } else { tl!("Remove (deletes the files)") };
-                let r = crate::icons::button(ui, "trash", 22.0, false, tip);
+                let r = widgets::icon_button(ui, "trash", 22.0, tip);
                 r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tl!("Remove")));
                 if r.clicked() {
-                    crate::ai_ui::ask_remove(item.title.clone(), target);
+                    services().ask_remove(item.title.clone(), target);
                 }
             }
         }
@@ -1009,7 +1016,7 @@ fn card(ui: &mut egui::Ui, s: &mut State, t: &Tokens, item: &Item, w: f32, names
     }
     if !item.page_url.is_empty() {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if crate::icons::button(ui, "external-link", 22.0, false, tl!("Open its page")).clicked() {
+            if widgets::icon_button(ui, "external-link", 22.0, "Open its page").clicked() {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(&item.page_url));
             }
         });
