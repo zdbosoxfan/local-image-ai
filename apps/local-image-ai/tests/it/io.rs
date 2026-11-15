@@ -2,8 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use li_ai_doc::{JobKind, Mask};
 use lightcraft_tiff::{ByteOrder, IfdBuilder, ImageData, TiffWriter, Value, tags};
+use local_image_ai::App;
 use local_image_ai::app::AppState;
 use local_image_ai::io::autosave::Autosave;
 use local_image_ai::io::{self, SaveMode};
@@ -260,4 +263,33 @@ fn work_continued_after_saving_over_the_original_is_restored_after_a_crash() {
         assert!(was.flatten().data() == now.flatten().data());
     }
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_app_offers_a_crashed_session_back_and_restores_or_discards_it() {
+    for (answer, docs) in [("Restore", 1), ("Discard", 0)] {
+        let dir = temp_dir(&format!("prompt-{answer}"));
+        let root = dir.join("autosave");
+        let original = dir.join("patio.png");
+        let base = Image::from_u8(16, 16, ChannelLayout::Rgb, vec![60; 16 * 16 * 3]).unwrap();
+        std::fs::write(&original, photocraft_codecs::encode(&base, Format::Png, &EncodeOptions::default()).unwrap()).unwrap();
+        let mut crashed = AppState::new(Settings::default());
+        open_with_result(&mut crashed, &original, (3, 5), JobKind::Remove);
+        Autosave::start_in(&root).unwrap().write(&crashed.docs).unwrap();
+
+        let mut h = Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(|cc| {
+            let mut app = App::new(cc);
+            app.autosave = Some(Autosave::start_in(&root).unwrap());
+            app
+        });
+        h.run();
+        h.get_by_label("Restore unsaved documents");
+        h.get_by_label(answer).click();
+        h.run();
+        assert!(h.query_by_label("Restore unsaved documents").is_none(), "{answer} closes the prompt");
+        assert_eq!(h.state().state.docs.len(), docs, "{answer}");
+        assert_eq!(Autosave::start_in(&root).unwrap().found(), 0, "{answer} leaves nothing to offer again");
+        drop(h);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

@@ -14,5 +14,13 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     options.wgpu_options.wgpu_setup = li_canvas::wgpu_setup();
-    eframe::run_native("Local Image AI", options, Box::new(|cc| Ok(Box::new(local_image_ai::App::new(cc)))))
+    eframe::run_native(
+        "Local Image AI",
+        options,
+        Box::new(|cc| {
+            let mut app = local_image_ai::App::new(cc);
+            app.start_autosave();
+            Ok(Box::new(app))
+        }),
+    )
 }
