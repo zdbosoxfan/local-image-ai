@@ -311,6 +311,47 @@ impl Tokens {
         tokens
     }
 
+    /// Local Image AI's skin: the Pro layout with the greys and blue of Zach's WhiteSur dark
+    /// desktop, as in the approved "B" mockups. Accent as text uses a lighter blue because the
+    /// WhiteSur blue is about 2.2:1 on the chrome.
+    pub fn whitesur() -> Self {
+        let mut tokens = Tokens {
+            chrome: Color32::from_gray(54),
+            canvas: Color32::from_gray(36),
+            canvas_dot: Color32::from_gray(36),
+            dock: Color32::from_gray(40),
+            card: Color32::from_gray(51),
+            card_border: Color32::from_gray(35),
+            field: Color32::from_gray(37),
+            field_border: Color32::from_gray(78),
+            hover: Color32::from_gray(66),
+            pressed: Color32::from_gray(77),
+            text: Color32::from_gray(252),
+            text_dim: Color32::from_gray(220),
+            text_faint: Color32::from_gray(160),
+            text_secondary_on_fill: Color32::from_gray(220),
+            icon: Color32::from_gray(220),
+            accent: Color32::from_rgb(49, 91, 239),
+            accent_soft: Color32::from_gray(77),
+            accent_border: Color32::from_rgb(49, 91, 239),
+            accent_text: Color32::from_rgb(120, 160, 255),
+            separator: Color32::from_gray(78),
+            primary_bg: Color32::from_rgb(49, 91, 239),
+            primary_text: Color32::from_gray(252),
+            danger: Color32::from_rgb(218, 68, 83),
+            radius_sm: 6.0,
+            radius: 7.0,
+            radius_lg: 12.0,
+            tab_strip: Color32::from_gray(40),
+            row_selected: Color32::from_gray(77),
+            histogram_bg: Color32::from_gray(36),
+            caption_close: Color32::from_rgb(255, 95, 87),
+            ..Tokens::for_kind(ThemeKind::Pro)
+        };
+        crate::library::map_roles(&mut tokens);
+        tokens
+    }
+
     /// Tokens for the active theme (stored in egui's context data by [`apply`]).
     pub fn get(ctx: &egui::Context) -> Tokens {
         ctx.data(|d| d.get_temp::<Tokens>(egui::Id::new("photocraft-theme"))).unwrap_or_else(|| Tokens::for_kind(ThemeKind::Studio))
@@ -368,8 +409,12 @@ impl Tokens {
 
 /// Apply a theme to egui's global style and publish its tokens.
 pub fn apply(ctx: &egui::Context, kind: ThemeKind) {
+    apply_tokens(ctx, Tokens::for_kind(kind));
+}
+
+/// [`apply`] for a palette that is not one of the [`ThemeKind`]s, such as [`Tokens::whitesur`].
+pub fn apply_tokens(ctx: &egui::Context, t: Tokens) {
     crate::icons::install(ctx);
-    let t = Tokens::for_kind(kind);
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("photocraft-theme"), t));
     let mut v = if t.dark() { Visuals::dark() } else { Visuals::light() };
     v.panel_fill = t.chrome;
@@ -454,8 +499,9 @@ mod tests {
             li_color::luminance_709_f64([color.r(), color.g(), color.b()].map(|v| li_color::transfer::srgb_to_linear_f64(f64::from(v) / 255.0)))
         };
         let mut failures = Vec::new();
-        for kind in [ThemeKind::Pro, ThemeKind::StudioLight] {
-            let t = Tokens::for_kind(kind);
+        for (name, t) in
+            [("Pro", Tokens::for_kind(ThemeKind::Pro)), ("StudioLight", Tokens::for_kind(ThemeKind::StudioLight)), ("WhiteSur", Tokens::whitesur())]
+        {
             let filled = t.text_secondary_on_fill;
             let mut pairs = vec![
                 ("faint", "chrome", t.text_faint, t.chrome),
@@ -466,7 +512,7 @@ mod tests {
                 ("secondary", "hover", filled, t.hover),
                 ("secondary", "pressed", filled, t.pressed),
             ];
-            if kind == ThemeKind::Pro {
+            if t.pro {
                 pairs.extend([("secondary", "tab_strip", filled, t.tab_strip), ("secondary", "row_selected", filled, t.row_selected)]);
             } else {
                 for (role, foreground) in [("accent", t.accent), ("warning", t.warning), ("danger", t.danger)] {
@@ -488,7 +534,7 @@ mod tests {
                 let b = luminance(background);
                 let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
                 if ratio < 4.5 {
-                    failures.push(format!("{kind:?} {role}/{surface}: {ratio}"));
+                    failures.push(format!("{name} {role}/{surface}: {ratio}"));
                 }
             }
         }
