@@ -6981,7 +6981,7 @@
           "used_for": "File-dialog filters that match extensions whatever their letter case.",
           "upstream": "apps/lightcraft/src/dialog_filter.rs",
           "commit": "e2d35de867319d3b36704a3ebf7337be2f900673",
-          "ours": "crates/pc-ui-egui/src/dialog_filter.rs",
+          "ours": "crates/li-ui-kit/src/dialog_filter.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/lightcraft-LICENSE-APACHE",
@@ -6995,7 +6995,7 @@
           "used_for": "File-dialog filters that match extensions whatever their letter case.",
           "upstream": "apps/lightcraft/src/main.rs",
           "commit": "9c2bad114662634deb6aedd4fce4680066b66349",
-          "ours": "crates/pc-ui-egui/src/dialog_filter.rs",
+          "ours": "crates/li-ui-kit/src/dialog_filter.rs",
           "licence": "MIT OR Apache-2.0",
           "licence_files": [
             "licenses/lightcraft-LICENSE-APACHE",

@@ -1,27 +1,83 @@
-//! The window layout of the approved mockups: workspace row, options bar, tool rail, canvas,
-//! inspector and status bar. The shell owns the layout and the canvas view; every region's
-//! contents come from the active job, the tools, the status bar or the start screen.
+//! The window layout of the approved mockups, top to bottom: the title row with the menus, the
+//! workspace row, the options bar, then the tool rail, canvas and inspector, and the status bar.
+//! The shell owns the layout, the menus, the canvas view and the Layers section; every other
+//! region's contents come from the active job, the tools, the status bar or the start screen.
 
-use li_canvas::camera::Camera;
+mod layers;
+mod menu;
+mod view;
+
+use std::time::Duration;
+
+use egui::{Align, Layout, Rect, RichText, Vec2};
+use li_i18n::tl;
 use li_ui_kit::theme::Tokens;
-use li_ui_kit::widgets::{SelectionStyle, selection};
+use li_ui_kit::widgets::{self, Profile, SelectionStyle, selection};
 
-use crate::app::AppState;
-use crate::jobs::{JobKind, Jobs};
+use crate::app::{App, AppState, Finished};
+use crate::io::SaveMode;
+use crate::jobs::JobKind;
 use crate::tools::ToolKind;
 use crate::{firstrun, status};
 
-pub struct Shell;
+use view::Compare;
+
+const INSPECTOR_WIDTH: f32 = 280.0;
+const RAIL_WIDTH: f32 = 48.0;
+const RAIL_BUTTON: f32 = 34.0;
+const RAIL_ICON: f32 = 18.0;
+const SMALL_BUTTON: f32 = 24.0;
+const SMALL_ICON: f32 = 14.0;
+/// One press of the zoom buttons.
+const ZOOM_STEP: f32 = 1.25;
+/// The zoom menu's presets, as fractions of actual pixels.
+const ZOOM_PRESETS: [f32; 4] = [0.25, 0.5, 1.0, 2.0];
+
+pub struct Shell {
+    menu: menu::Menu,
+    view: view::View,
+    layers: layers::Layers,
+    /// The Hand tool is picked on the rail instead of a selection tool.
+    hand: bool,
+}
 
 impl Shell {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         li_ui_kit::fonts::install_editor(&cc.egui_ctx);
         li_ui_kit::theme::apply_tokens(&cc.egui_ctx, Tokens::whitesur());
-        Self
+        Self { menu: menu::Menu::default(), view: view::View::new(cc.wgpu_render_state.as_ref()), layers: layers::Layers::default(), hand: false }
     }
 }
 
-pub fn show(ui: &mut egui::Ui, state: &mut AppState, jobs: &mut Jobs, _shell: &mut Shell) {
+/// What a menu or button asks of the app this frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Action {
+    Open,
+    Save(SaveMode),
+    Undo,
+    Redo,
+    Fit,
+    ActualPixels,
+    /// A fraction of actual pixels.
+    ZoomTo(f32),
+    ZoomBy(f32),
+}
+
+pub fn show(ui: &mut egui::Ui, app: &mut App) {
+    let ctx = ui.ctx().clone();
+    let t = Tokens::get(&ctx);
+    let mut action = None;
+    let App { state, jobs, shell } = app;
+
+    egui::Panel::top("title").show(ui, |ui| {
+        egui::MenuBar::new().ui(ui, |ui| {
+            ui.label(RichText::new("Local Image AI").font(li_ui_kit::fonts::semibold(li_ui_kit::widget_style::EDITOR_BUTTON_FONT)));
+            menu::menus(ui, state, &mut shell.view.compare, &mut action);
+            if let Some(open) = state.doc() {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(RichText::new(&open.name).color(t.text_faint)));
+            }
+        });
+    });
     egui::Panel::top("workspaces").show(ui, |ui| {
         ui.horizontal(|ui| {
             for kind in JobKind::ALL {
@@ -29,42 +85,182 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, jobs: &mut Jobs, _shell: &m
                     state.job = kind;
                 }
             }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let doc = state.doc();
+                ui.add_enabled_ui(doc.is_some(), |ui| {
+                    if widgets::primary_button(ui, tl!("Save a copy"), 0.0).clicked() {
+                        action = Some(Action::Save(SaveMode::Copy));
+                    }
+                });
+                ui.add_enabled_ui(doc.is_some_and(|d| d.path.is_some()), |ui| {
+                    ui.label(RichText::new(tl!("(original to Trash)")).color(t.text_faint));
+                    if widgets::secondary_button(ui, tl!("Save over original"), 0.0).clicked() {
+                        action = Some(Action::Save(SaveMode::Overwrite));
+                    }
+                });
+            });
         });
     });
     let job = jobs.get_mut(state.job);
     egui::Panel::top("options").show(ui, |ui| ui.horizontal(|ui| job.options_bar(ui, state)));
-    egui::Panel::bottom("status").show(ui, |ui| ui.horizontal(|ui| status::bar(ui, state)));
+    egui::Panel::bottom("status").show(ui, |ui| {
+        ui.horizontal(|ui| {
+            status::bar(ui, state);
+            if let Some(open) = state.doc() {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| zoom_controls(ui, shell.view.zoom(open), &mut action));
+            }
+        });
+    });
     let tools = job.tools();
-    egui::Panel::left("tools").show(ui, |ui| {
-        for &kind in tools {
-            if selection(ui, kind.label(), state.tools.active == kind, SelectionStyle::Pill, None).clicked() {
-                state.tools.active = kind;
+    egui::Panel::left("tools").exact_size(RAIL_WIDTH).show(ui, |ui| {
+        ui.vertical_centered(|ui| {
+            for &kind in tools {
+                if icon_button(ui, tool_icon(kind), RAIL_BUTTON, RAIL_ICON, !shell.hand && state.tools.active == kind, true, kind.label()).clicked() {
+                    state.tools.active = kind;
+                    shell.hand = false;
+                }
+            }
+            ui.separator();
+            if icon_button(ui, "hand", RAIL_BUTTON, RAIL_ICON, shell.hand, true, tl!("Hand")).clicked() {
+                shell.hand = true;
+            }
+        });
+    });
+    egui::Panel::right("inspector").exact_size(INSPECTOR_WIDTH).show(ui, |ui| {
+        job.inspector(ui, state);
+        if let Some(open) = state.doc_mut()
+            && let Err(error) = shell.layers.show(ui, &mut open.doc)
+        {
+            report(state, tl!("Layers"), error.into());
+        }
+    });
+    egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
+        if state.doc().is_none() {
+            firstrun::show(ui, state);
+            return;
+        }
+        egui::Panel::top("documents").frame(egui::Frame::NONE.fill(t.chrome)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                document_tabs(ui, state);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    for mode in Compare::ALL.into_iter().rev() {
+                        if selection(ui, mode.label(), shell.view.compare == mode, SelectionStyle::Pill, None).clicked() {
+                            shell.view.compare = mode;
+                        }
+                    }
+                });
+            });
+        });
+        let AppState { docs, active, tools: selection_tools, .. } = state;
+        let Some(open) = docs.get_mut(*active) else { return };
+        // Hand only stops the tool's pointer input: the selection stays drawn while the user pans.
+        let tool = tools.contains(&selection_tools.active).then(|| selection_tools.active_mut());
+        shell.view.show(ui, open, tool, shell.hand);
+    });
+    state.models.show(&ctx);
+
+    if let Some(path) = app.shell.menu.picked()
+        && let Err(error) = app.open(&path)
+    {
+        report(&mut app.state, &path.display().to_string(), error);
+    }
+    let ppp = ctx.pixels_per_point();
+    match action {
+        None => {}
+        Some(Action::Open) => app.shell.menu.ask_open(&ctx),
+        Some(Action::Save(mode)) => {
+            if let Err(error) = app.save(mode) {
+                report(&mut app.state, tl!("Save"), error);
+            }
+        }
+        Some(Action::Undo) => {
+            if let Some(open) = app.state.doc_mut() {
+                open.doc.undo();
+            }
+        }
+        Some(Action::Redo) => {
+            if let Some(open) = app.state.doc_mut() {
+                open.doc.redo();
+            }
+        }
+        Some(Action::Fit) => {
+            if let Some(open) = app.state.doc() {
+                app.shell.view.fit(open);
+            }
+        }
+        Some(zoom @ (Action::ActualPixels | Action::ZoomTo(_) | Action::ZoomBy(_))) => {
+            if let Some(open) = app.state.doc() {
+                let zoom = match zoom {
+                    Action::ZoomTo(fraction) => fraction / ppp,
+                    Action::ZoomBy(factor) => app.shell.view.zoom(open) * factor,
+                    _ => 1.0 / ppp,
+                };
+                app.shell.view.zoom_to(open, zoom);
+            }
+        }
+    }
+}
+
+/// The status bar's right end, laid out right to left: Fit, zoom in, the zoom menu, zoom out.
+fn zoom_controls(ui: &mut egui::Ui, zoom: f32, action: &mut Option<Action>) {
+    let actual = zoom * ui.ctx().pixels_per_point();
+    if widgets::secondary_button(ui, tl!("Fit"), 0.0).clicked() {
+        *action = Some(Action::Fit);
+    }
+    if icon_button(ui, "plus", SMALL_BUTTON, SMALL_ICON, false, true, tl!("Zoom in")).clicked() {
+        *action = Some(Action::ZoomBy(ZOOM_STEP));
+    }
+    widgets::choice_menu(ui, "zoom", &format!("{:.0}%", actual * 100.0), 64.0, |ui| {
+        for preset in ZOOM_PRESETS {
+            if ui.selectable_label((actual - preset).abs() < 1e-3, format!("{:.0}%", preset * 100.0)).clicked() {
+                *action = Some(Action::ZoomTo(preset));
             }
         }
     });
-    egui::Panel::right("inspector").show(ui, |ui| job.inspector(ui, state));
-    let canvas_fill = Tokens::get(ui.ctx()).canvas;
-    egui::CentralPanel::default().frame(egui::Frame::NONE.fill(canvas_fill)).show(ui, |ui| canvas(ui, state, tools));
-    state.models.show(ui.ctx());
+    if icon_button(ui, "minus", SMALL_BUTTON, SMALL_ICON, false, true, tl!("Zoom out")).clicked() {
+        *action = Some(Action::ZoomBy(1.0 / ZOOM_STEP));
+    }
 }
 
-/// The image area: the start screen with no image, else the document fitted to the area with
-/// pointer input going to the active selection tool when this job offers it.
-fn canvas(ui: &mut egui::Ui, state: &mut AppState, tools: &[ToolKind]) {
-    if state.doc().is_none() {
-        firstrun::show(ui, state);
-        return;
+/// One tab per open document; the active one also shows its size and bit depth.
+fn document_tabs(ui: &mut egui::Ui, state: &mut AppState) {
+    let t = Tokens::get(ui.ctx());
+    for (index, open) in state.docs.iter().enumerate() {
+        if selection(ui, &open.name, index == state.active, SelectionStyle::Pill, None).clicked() {
+            state.active = index;
+        }
     }
-    let AppState { docs, active, tools: selection_tools, .. } = state;
-    let Some(open) = docs.get_mut(*active) else { return };
-    let rect = ui.max_rect();
-    let (width, height) = open.doc.base().dimensions();
-    let zoom = (rect.width() / width as f32).min(rect.height() / height as f32);
-    let camera = Camera::new(rect, zoom, [width as f32 / 2.0, height as f32 / 2.0], false, 0.0);
-    let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
-    if tools.contains(&selection_tools.active) {
-        let tool = selection_tools.active_mut();
-        tool.pointer(&response, camera, &mut open.doc);
-        tool.overlay(ui.painter(), camera, &open.doc);
+    if let Some(open) = state.doc() {
+        let base = open.doc.base();
+        let bits = base.sample_type().bytes() * 8;
+        ui.label(RichText::new(format!("{} x {} - {bits}-bit", base.width(), base.height())).color(t.text_faint));
     }
+}
+
+/// A kit icon button showing a Lucide icon; a selected one fills with the accent.
+fn icon_button(ui: &mut egui::Ui, icon: &str, size: f32, icon_size: f32, selected: bool, enabled: bool, label: &str) -> egui::Response {
+    let t = Tokens::get(ui.ctx());
+    widgets::icon_button(ui, Vec2::splat(size), selected, enabled, label, Profile::Editor, |ui, rect, color| {
+        if selected {
+            ui.painter().rect_filled(rect, t.radius_sm, t.accent);
+        }
+        let tint = if selected { t.primary_text } else { color };
+        li_ui_kit::icons::image(icon, icon_size, tint).paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(icon_size)));
+    })
+    .on_hover_text(label)
+}
+
+fn tool_icon(kind: ToolKind) -> &'static str {
+    match kind {
+        ToolKind::Brush => "brush",
+        ToolKind::Lasso => "lasso",
+        ToolKind::Polygon => "pentagon",
+        ToolKind::Rectangle => "square-dashed",
+        ToolKind::SmartSelect => "wand-sparkles",
+    }
+}
+
+/// Puts a failure where the status bar reports the last job.
+fn report(state: &mut AppState, label: &str, error: anyhow::Error) {
+    state.last = Some(Finished { label: label.to_owned(), elapsed: Duration::ZERO, error: Some(error) });
 }

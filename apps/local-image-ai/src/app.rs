@@ -161,7 +161,7 @@ pub struct Finished {
 pub struct App {
     pub state: AppState,
     pub jobs: Jobs,
-    shell: Shell,
+    pub(crate) shell: Shell,
 }
 
 impl App {
@@ -204,7 +204,7 @@ impl eframe::App for App {
         self.state.poll();
         let ctx = ui.ctx().clone();
         shortcuts::handle(&ctx, self);
-        shell::show(ui, &mut self.state, &mut self.jobs, &mut self.shell);
+        shell::show(ui, self);
         for path in ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).collect::<Vec<_>>()) {
             if let Err(error) = self.open(&path) {
                 self.state.last = Some(Finished { label: path.display().to_string(), elapsed: Duration::ZERO, error: Some(error) });

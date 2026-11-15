@@ -17,5 +17,12 @@ serde.workspace = true
 serde_json.workspace = true
 log.workspace = true
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Case-insensitive, window-parented file dialogs (`dialog_filter`); optional so crates that draw no
+# dialogs don't link the portal and Wayland stack.
+rfd = { workspace = true, optional = true }
+
 [dev-dependencies]
 egui_kittest.workspace = true
+# dialog_filter's test against the shared extension registry.
+photocraft-codecs.workspace = true

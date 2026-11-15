@@ -63,9 +63,8 @@ log = { workspace = true }
 base64 = "0.23"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-# local-image: folder and file pickers in the AI panels.
-rfd = { workspace = true }
 rayon = { workspace = true }
+li-ui-kit = { workspace = true, features = ["rfd"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 # tests/it/system_locale.rs asks the platform directly (li-i18n owns the app's detection).

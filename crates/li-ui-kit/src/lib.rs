@@ -4,6 +4,8 @@
 
 pub mod color_icon_data;
 pub mod color_icons;
+#[cfg(all(feature = "rfd", not(target_arch = "wasm32")))]
+pub mod dialog_filter;
 pub mod file_dialog;
 pub mod fonts;
 pub mod icon_data;

@@ -17,9 +17,11 @@ li-ai-doc = { path = "../../crates/li-ai-doc" }
 li-ai-ui = { path = "../../crates/li-ai-ui" }
 li-canvas.workspace = true
 li-i18n.workspace = true
-li-ui-kit.workspace = true
+li-ui-kit = { workspace = true, features = ["rfd"] }
 log.workspace = true
 photocraft-codecs.workspace = true
+pollster.workspace = true
+rfd.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
