@@ -135,9 +135,11 @@ fn the_column_titles_sit_over_their_columns() {
     // The legend repeats the chip further right, and the Group by control also says Licence.
     let licence_title = h.get_all_by_label("Licence").find(|n| (n.accesskit_node().bounding_box().unwrap().y0 - disk.y0).abs() < 2.0).unwrap();
     let chip = h.get_all_by_label("Licence: cleared for client work").map(left).fold(f64::MAX, f64::min);
-    for (title, value) in
-        [(left(licence_title), chip), (disk.x0, left(h.get_by_label(&li_ai::download::human_bytes(1 << 30)))), (left(h.get_by_label("VRAM need")), left(h.get_by_label("13 GB")))]
-    {
+    for (title, value) in [
+        (left(licence_title), chip),
+        (disk.x0, left(h.get_by_label(&li_ai::download::human_bytes(1 << 30)))),
+        (left(h.get_by_label("VRAM need")), left(h.get_by_label("13 GB"))),
+    ] {
         assert!((title - value).abs() < 1.0, "a title at x {title} over its column at x {value}");
     }
 }

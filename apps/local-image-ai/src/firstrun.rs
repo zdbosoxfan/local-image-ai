@@ -61,7 +61,9 @@ fn tasks(ui: &mut egui::Ui, state: &mut AppState, jobs: &mut Jobs) -> Option<Sta
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.label(RichText::new(tl!("What do you want to do?")).font(fonts::semibold(22.0)).color(t.text));
-            ui.label(RichText::new(tl!("Pick a task. Each one lists the files it needs, their size and licence, before anything downloads.")).color(t.text_faint));
+            ui.label(
+                RichText::new(tl!("Pick a task. Each one lists the files it needs, their size and licence, before anything downloads.")).color(t.text_faint),
+            );
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if widgets::primary_button(ui, tl!("Open image...  Ctrl+O"), 0.0).clicked() {
@@ -141,7 +143,8 @@ fn needs(ui: &mut egui::Ui, kind: JobKind, files: &[FileSpec], model_dir: &Path)
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let bytes: u64 = missing.iter().map(|f| f.bytes).sum();
-                let to_get = li_i18n::fmt(tl!("To download: {n} files, {size}"), &[("n", &missing.len().to_string()), ("size", &li_ai::download::human_bytes(bytes))]);
+                let to_get =
+                    li_i18n::fmt(tl!("To download: {n} files, {size}"), &[("n", &missing.len().to_string()), ("size", &li_ai::download::human_bytes(bytes))]);
                 ui.label(RichText::new(to_get).color(t.text_faint));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     asked = widgets::primary_button(ui, tl!("Get them in Models"), 0.0).clicked();

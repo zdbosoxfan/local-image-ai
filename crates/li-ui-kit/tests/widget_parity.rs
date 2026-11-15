@@ -248,7 +248,8 @@ fn a_segmented_bar_marks_the_chosen_segment_and_reports_a_click_on_another() {
         (false, 0),
     );
     h.run();
-    let selected = |h: &egui_kittest::Harness<'_, (bool, usize)>, label| h.get_by_label(label).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True);
+    let selected =
+        |h: &egui_kittest::Harness<'_, (bool, usize)>, label| h.get_by_label(label).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True);
     assert_eq!((selected(&h, "Add"), selected(&h, "Subtract")), (true, false));
     h.get_by_label("Subtract").click();
     h.run();
