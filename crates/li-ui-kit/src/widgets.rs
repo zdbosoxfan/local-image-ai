@@ -240,6 +240,29 @@ pub fn choice_menu<R>(ui: &mut Ui, id: &str, selected: &str, width: f32, body: i
     egui::ComboBox::from_id_salt(id).selected_text(selected).width(width).height(m::DROPDOWN_HEIGHT).icon(chevron_icon).show_ui(ui, body);
 }
 
+/// A compact labelled dropdown in the studio style; `translate` puts each option in the UI
+/// language.
+pub fn dropdown<'a, T: PartialEq + Clone>(
+    ui: &mut Ui,
+    id: &str,
+    current: &mut T,
+    options: &[(T, &'a str)],
+    width: f32,
+    translate: impl Fn(&'a str) -> &'a str,
+) -> bool {
+    let label = options.iter().find(|(v, _)| v == current).map(|(_, l)| translate(l)).unwrap_or("—");
+    let mut changed = false;
+    choice_menu(ui, id, label, width, |ui| {
+        for (v, l) in options {
+            if ui.selectable_label(v == current, translate(l)).clicked() {
+                *current = v.clone();
+                changed = true;
+            }
+        }
+    });
+    changed
+}
+
 /// Borderless Library shell with elision and a caller-supplied sourced chevron.
 pub fn choice_button(ui: &mut Ui, text: &str, font: egui::FontId, color: Color32, paint_arrow: impl FnOnce(&Ui, Rect, Color32)) -> Response {
     let t = Profile::Library.tokens(ui.ctx());
@@ -431,3 +454,10 @@ pub fn library_header(
     }
     (resp, toggled)
 }
+
+mod dialog;
+mod navigation;
+mod status;
+pub use dialog::{ButtonRole, DialogButton, dialog_buttons};
+pub use navigation::nav_row;
+pub use status::{Tone, overlay_chip, status_chip, status_icon, tag_chip};

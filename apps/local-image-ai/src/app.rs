@@ -62,7 +62,7 @@ impl AppState {
             tools: Tools::default(),
             settings,
             status: Status::default(),
-            models: Models,
+            models: Models::default(),
             running: None,
             last: None,
             run_requested: false,

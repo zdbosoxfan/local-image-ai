@@ -2,12 +2,13 @@
 //! card that offers several, chosen to fit the GPU, and its optional files, ticked by hand) and the
 //! download, which for a template ends by setting its model up to run through that template.
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use std::cell::RefCell;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use std::collections::HashSet;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::{Color32, RichText};
 use li_ai::browser::{self, CatalogFile, HttpNet, Item, Plan};
@@ -16,8 +17,9 @@ use li_ai::settings::AiSettings;
 use serde_json::Value;
 
 use super::{Slot, Spawn, config, first_line, human, request_repaint, with};
-use crate::theme::Tokens;
-use crate::widgets;
+use li_ui_kit::theme::Tokens;
+
+use crate::{services, widgets};
 
 #[derive(Default)]
 pub(super) struct InstallRun {
@@ -30,6 +32,143 @@ pub(super) struct InstallRun {
     pub(super) note: Option<String>,
     /// The installed template model, for "Set up and test".
     pub(super) setup: Option<String>,
+    /// What it installs, to start it again.
+    pub(super) again: Option<Again>,
+    /// When the first bytes arrived and how many there were then, for its speed.
+    pub(super) began: Option<(Instant, u64)>,
+    /// The bytes a paused run had when this one continued it.
+    pub(super) resumed_at: u64,
+    /// It stopped on Pause, keeping its partial files.
+    pub(super) paused: bool,
+    /// Cancel was clicked before the worker stopped.
+    pub(super) cancelled: bool,
+}
+
+impl InstallRun {
+    /// Records that the worker stopped. A pause cancelled before the worker noticed it throws its
+    /// kept files away here: until the worker ends it holds the files' download lock.
+    pub(super) fn stopped(&mut self, paused: bool, model_dir: &Path) {
+        self.finished = true;
+        self.paused = paused;
+        if paused
+            && self.cancelled
+            && let Some(again) = &self.again
+        {
+            discard_kept(&again.plan, model_dir);
+        }
+    }
+}
+
+/// Removes the partial files a paused install of `plan` kept.
+fn discard_kept(plan: &Plan, model_dir: &Path) {
+    for f in &plan.files {
+        if let Err(e) = li_ai::download::discard_partial(&model_dir.join(&f.folder).join(&f.name)) {
+            log::warn!("Could not discard the paused download of {}: {e:#}", f.name);
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Again {
+    pub(super) item: Item,
+    pub(super) plan: Plan,
+    pub(super) template: Option<Value>,
+}
+
+/// How far an install the browser started has got.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DownloadState {
+    /// Bytes per second over the run so far, and the bytes it continued from.
+    Running {
+        rate: Option<f64>,
+        resumed_at: u64,
+    },
+    Paused,
+    Failed(String),
+}
+
+/// An install the browser started, as the model library lists it.
+#[derive(Clone, Debug)]
+pub struct Download {
+    pub id: String,
+    pub title: String,
+    pub done: u64,
+    pub total: u64,
+    pub state: DownloadState,
+    /// The strictest licence verdict among its files.
+    pub verdict: li_ai::licence::ClientUse,
+}
+
+/// The installs that are running, paused or failed, by title.
+pub fn downloads() -> Vec<Download> {
+    with(|s| {
+        let mut list: Vec<Download> = s
+            .installs
+            .iter()
+            .filter_map(|(id, run)| {
+                let run = run.lock().ok()?;
+                let again = run.again.as_ref()?;
+                let state = match (run.finished, run.paused, &run.error) {
+                    (false, _, _) => DownloadState::Running {
+                        rate: run.began.and_then(|(at, from)| {
+                            let secs = at.elapsed().as_secs_f64();
+                            (secs >= 1.0).then(|| run.done.saturating_sub(from) as f64 / secs)
+                        }),
+                        resumed_at: run.resumed_at,
+                    },
+                    (true, true, _) => DownloadState::Paused,
+                    (true, false, Some(e)) => DownloadState::Failed(e.clone()),
+                    (true, false, None) => return None,
+                };
+                let files = again.plan.files.iter().map(|f| li_ai::family::FileSpec {
+                    name: f.name.clone(),
+                    sha256: f.sha256.clone(),
+                    bytes: f.bytes,
+                    ..Default::default()
+                });
+                let verdict =
+                    files.map(|f| li_ai::licence::client_use(&f, None)).max_by_key(|v| v.strictness()).unwrap_or(li_ai::licence::ClientUse::Unreviewed);
+                Some(Download { id: id.clone(), title: again.item.title.clone(), done: run.done, total: run.total, state, verdict })
+            })
+            .collect();
+        list.sort_by(|a, b| a.title.cmp(&b.title));
+        list
+    })
+}
+
+/// Stops a running install, keeping what it downloaded for [`resume`].
+pub fn pause(id: &str) {
+    with(|s| {
+        if let Some(run) = s.installs.get(id).and_then(|r| r.lock().ok()) {
+            run.ctl.pause();
+        }
+    });
+}
+
+/// Starts a paused or failed install again; a paused one continues where it stopped.
+pub fn resume(id: &str) {
+    with(|s| {
+        let Some((again, done, paused)) = s.installs.get(id).and_then(|r| r.lock().ok().and_then(|r| Some((r.again.clone()?, r.done, r.paused)))) else {
+            return;
+        };
+        let run = start_install(again.item, again.plan, again.template, &AiSettings::load(), std::thread::Builder::spawn);
+        if paused && let Ok(mut r) = run.lock() {
+            r.resumed_at = done;
+        }
+        s.installs.insert(id.to_owned(), run);
+    });
+}
+
+/// Stops an install and forgets it; a paused one's kept files are thrown away.
+pub fn cancel(id: &str) {
+    let Some(run) = with(|s| s.installs.remove(id)) else { return };
+    let Ok(mut run) = run.lock() else { return };
+    run.ctl.cancel();
+    if !run.finished {
+        run.cancelled = true;
+    } else if let (true, Some(again)) = (run.paused, &run.again) {
+        discard_kept(&again.plan, &AiSettings::load().model_dir());
+    }
 }
 
 /// What installing a card downloads.
@@ -86,19 +225,22 @@ impl Confirm {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! { static TEST_PLAN: RefCell<Option<Plan>> = const { RefCell::new(None) }; }
 
-#[cfg(test)]
-pub(crate) struct TestPlanGuard;
-#[cfg(test)]
+/// Clears the plan [`test_install_plan`] set when dropped.
+#[cfg(any(test, feature = "test-support"))]
+pub struct TestPlanGuard;
+#[cfg(any(test, feature = "test-support"))]
 impl Drop for TestPlanGuard {
     fn drop(&mut self) {
         TEST_PLAN.with(|plan| *plan.borrow_mut() = None);
     }
 }
-#[cfg(test)]
-pub(crate) fn test_install_plan(plan: Plan) -> TestPlanGuard {
+/// The next install confirmation plans `plan` instead of asking ComfyUI and the network, and
+/// no card counts as installed.
+#[cfg(any(test, feature = "test-support"))]
+pub fn test_install_plan(plan: Plan) -> TestPlanGuard {
     TEST_PLAN.with(|next| *next.borrow_mut() = Some(plan));
     with(|s| s.installed = Some((std::time::Instant::now(), Arc::new(HashSet::new()))));
     TestPlanGuard
@@ -108,10 +250,10 @@ pub(crate) fn test_install_plan(plan: Plan) -> TestPlanGuard {
 /// precision that fits this GPU, by the files' sizes), the optional files `extras` names, and for
 /// a template its workflow.
 fn start_plan(item: Item, variant: Option<String>, extras: Vec<String>, spawn: Spawn) -> Slot<Result<Planned, String>> {
-    let gpu = crate::ai_ui::status().gpu;
+    let gpu = services().status().gpu;
     let blackwell = gpu.as_ref().is_some_and(|g| li_ai::companions::runtime().gpu_generation(&g.name) == Some("blackwell"));
     let vram = gpu.map(|g| g.vram_total).filter(|v| *v > 0);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(plan) = TEST_PLAN.with(|next| next.borrow_mut().take()) {
         let variant = variant.or_else(|| browser::hf::default_variant(&item, blackwell, vram));
         let optional = browser::hf::optional_files(&item, variant.as_deref());
@@ -143,7 +285,7 @@ fn start_plan(item: Item, variant: Option<String>, extras: Vec<String>, spawn: S
                 let checked = li_ai::modelsetup::fixes::plan_template(&item, &cfg, &net, &server, &extras)?;
                 let Some(mut plan) = checked.plan else {
                     let why: Vec<String> =
-                        checked.issues.iter().filter(|i| i.severity == li_ai::modelsetup::issue::Severity::Blocker).map(crate::model_setup::sentence).collect();
+                        checked.issues.iter().filter(|i| i.severity == li_ai::modelsetup::issue::Severity::Blocker).map(crate::sentence).collect();
                     anyhow::bail!("{}", why.join("\n"));
                 };
                 if plan.license.is_empty() {
@@ -179,7 +321,8 @@ fn start_plan(item: Item, variant: Option<String>, extras: Vec<String>, spawn: S
 }
 
 fn start_install(item: Item, plan: Plan, template: Option<Value>, settings: &AiSettings, spawn: Spawn) -> Arc<Mutex<InstallRun>> {
-    let run = Arc::new(Mutex::new(InstallRun { total: plan.total(), ..Default::default() }));
+    let again = Again { item: item.clone(), plan: plan.clone(), template: template.clone() };
+    let run = Arc::new(Mutex::new(InstallRun { total: plan.total(), again: Some(again), ..Default::default() }));
     // A template whose files the server already has needs no download, on any server.
     let nothing_to_download = template.is_some() && plan.files.is_empty();
     if settings.is_remote() && !nothing_to_download {
@@ -200,6 +343,7 @@ fn start_install(item: Item, plan: Plan, template: Option<Value>, settings: &AiS
         let ctl = r.lock().map(|x| x.ctl.clone()).unwrap_or_default();
         let progress = |done: u64, total: u64, file: &str| {
             if let Ok(mut x) = r.lock() {
+                x.began.get_or_insert((Instant::now(), done));
                 x.done = done;
                 x.total = total;
                 x.file = file.to_owned();
@@ -216,7 +360,7 @@ fn start_install(item: Item, plan: Plan, template: Option<Value>, settings: &AiS
             li_ai::modelsetup::fixes::adopt_template(&li_ai::modelsetup::Options::for_host(&host, model_dir), ui, name)
         });
         if let Ok(mut x) = r.lock() {
-            x.finished = true;
+            x.stopped(ctl.is_paused(), &dir);
             match result {
                 Ok(setup) => {
                     x.note = setup.is_some().then(|| li_i18n::fmt(tl!("Set up “{name}” to run through its official template"), &[("name", &item.title)]));
@@ -225,8 +369,7 @@ fn start_install(item: Item, plan: Plan, template: Option<Value>, settings: &AiS
                 Err(e) => x.error = Some(first_line(&format!("{e:#}"))),
             }
         }
-        crate::generate_ui::reload_customs();
-        crate::ai_ui::refresh();
+        services().models_installed();
         request_repaint();
     };
     if let Err(error) = spawn(std::thread::Builder::new().name("model-install".into()), Box::new(work)) {
@@ -405,7 +548,7 @@ pub(super) fn confirm_window(ctx: &egui::Context, t: &Tokens) {
             }
         }
     });
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     ctx.data_mut(|data| data.insert_temp(egui::Id::new("browser-confirm-rect"), modal.response.rect));
     close |= modal.is_top_modal && !modal.any_popup_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     with(|s| {
@@ -436,8 +579,7 @@ mod spawn_tests {
 
     #[test]
     fn plan_thread_failure_completes_with_error() {
-        let _lock = crate::ai_ui::AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = Some(crate::ai_ui::EngineStatus::default()));
+        let _lock = crate::testing::engine(crate::EngineStatus::default());
         let slot = start_plan(Item::default(), None, Vec::new(), fail_spawn);
         assert!(matches!(&*slot.lock().unwrap(), Some(Err(error)) if error == "worker thread unavailable"), "planning must leave the loading state");
     }

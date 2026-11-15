@@ -24,7 +24,7 @@ fn card_harness(item: Item, run: Option<InstallRun>) -> egui_kittest::Harness<'s
     let mut h = egui_kittest::Harness::builder().with_size(vec2(320.0, 420.0)).build_ui_state(
         move |ui, s: &mut State| {
             if !initialized {
-                PhotocraftApp::setup_context(ui.ctx(), crate::theme::ThemeKind::Studio);
+                crate::testing::setup(ui.ctx());
                 initialized = true;
                 ui.ctx().request_repaint();
                 return;
@@ -40,10 +40,7 @@ fn card_harness(item: Item, run: Option<InstallRun>) -> egui_kittest::Harness<'s
 #[test]
 fn template_cards_say_when_comfyui_is_too_old_and_offer_set_up_after_install() {
     use egui_kittest::kittest::Queryable;
-    let _lock = crate::ai_ui::AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    crate::model_setup::record_actions();
-    let st = crate::ai_ui::EngineStatus { connected: true, checked: true, comfyui_version: "0.38.0".into(), ..Default::default() };
-    crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = Some(st));
+    let _lock = crate::testing::engine(crate::EngineStatus { connected: true, checked: true, comfyui_version: "0.38.0".into(), ..Default::default() });
     let item = Item {
         id: "template:image_moss_image_t2i".into(),
         title: "MOSS-Image: Text to Image".into(),
@@ -61,17 +58,14 @@ fn template_cards_say_when_comfyui_is_too_old_and_offer_set_up_after_install() {
     assert!(h.query_by_label("Needs ComfyUI 0.41.3").is_none());
     h.get_by_label("Set up and test").click();
     h.run_steps(2);
-    assert!(crate::model_setup::is_open());
-    assert_eq!(crate::model_setup::selected().as_deref(), Some("unet:moss_image_sft_int8_convrot.safetensors"));
+    assert_eq!(crate::testing::set_up_calls(), ["unet:moss_image_sft_int8_convrot.safetensors"]);
 }
 
 #[test]
 fn a_card_with_several_precisions_installs_only_the_one_chosen() {
     use egui_kittest::kittest::Queryable;
-    let _lock = crate::ai_ui::AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let gpu = li_ai::setup::Gpu { name: "NVIDIA GeForce RTX 4090".into(), vram_total: 24_000_000_000, vram_used: None, utilization: None };
-    let st = crate::ai_ui::EngineStatus { connected: true, checked: true, gpu: Some(gpu), ..Default::default() };
-    crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = Some(st));
+    let _lock = crate::testing::engine(crate::EngineStatus { connected: true, checked: true, gpu: Some(gpu), ..Default::default() });
     let file = |name: &str, folder: &str| browser::CatalogFile { name: name.into(), folder: folder.into(), ..Default::default() };
     let item = Item {
         id: "hf:Comfy-Org/flux3".into(),
@@ -94,7 +88,7 @@ fn a_card_with_several_precisions_installs_only_the_one_chosen() {
     let mut initialized = false;
     let mut h = egui_kittest::Harness::builder().with_size(vec2(700.0, 500.0)).build_ui(move |ui| {
         if !initialized {
-            PhotocraftApp::setup_context(ui.ctx(), crate::theme::ThemeKind::Studio);
+            crate::testing::setup(ui.ctx());
             initialized = true;
             ui.ctx().request_repaint();
             return;
@@ -133,12 +127,13 @@ fn ds_finding_installed_names_are_cached_across_repaints() {
 
 #[test]
 fn ds2_restoration_cards_supersede_pending_catalogue_fetch() {
+    let _lock = crate::testing::engine(crate::EngineStatus::default());
     let mut state = State { nav: Nav::Family("restoration".into()), fetch: Some(Arc::new(Mutex::new(None))), ..Default::default() };
     let old_fetch = state.fetch.clone().unwrap();
     let mut initialized = false;
     let mut h = egui_kittest::Harness::builder().with_size(vec2(1000.0, 700.0)).build_ui(move |ui| {
         if !initialized {
-            PhotocraftApp::setup_context(ui.ctx(), crate::theme::ThemeKind::Studio);
+            crate::testing::setup(ui.ctx());
             initialized = true;
             ui.ctx().request_repaint();
             return;
@@ -151,4 +146,78 @@ fn ds2_restoration_cards_supersede_pending_catalogue_fetch() {
     *old_fetch.lock().unwrap() = Some(Fetched { items: vec![], notes: vec!["old family".into()] });
     h.run_steps(2);
     assert!(h.get_all_by_label("FBCNN · JPEG cleanup").count() > 0);
+}
+
+fn one_file_install() -> Option<install::Again> {
+    Some(install::Again {
+        item: Item { title: "Klein".into(), ..Default::default() },
+        plan: Plan {
+            files: vec![browser::PlannedFile {
+                name: "klein.safetensors".into(),
+                folder: "diffusion_models".into(),
+                url: String::new(),
+                bytes: 10,
+                sha256: String::new(),
+            }],
+            ..Default::default()
+        },
+        template: None,
+    })
+}
+
+#[test]
+fn downloads_list_running_paused_and_failed_installs_and_pause_keeps_the_job_resumable() {
+    let running = InstallRun { done: 4, total: 10, again: one_file_install(), ..Default::default() };
+    let paused =
+        InstallRun { done: 4, total: 10, finished: true, paused: true, error: Some("Cancelled".into()), again: one_file_install(), ..Default::default() };
+    let failed = InstallRun { finished: true, error: Some("checksum".into()), again: one_file_install(), ..Default::default() };
+    let done = InstallRun { finished: true, again: one_file_install(), ..Default::default() };
+    let ctl = running.ctl.clone();
+    with(|s| {
+        *s = State::default();
+        for (id, run) in [("a", running), ("b", paused), ("c", failed), ("d", done)] {
+            s.installs.insert(id.into(), Arc::new(Mutex::new(run)));
+        }
+    });
+    let mut states: Vec<(String, DownloadState)> = downloads().into_iter().map(|d| (d.id, d.state)).collect();
+    states.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        states,
+        [
+            ("a".into(), DownloadState::Running { rate: None, resumed_at: 0 }),
+            ("b".into(), DownloadState::Paused),
+            ("c".into(), DownloadState::Failed("checksum".into()))
+        ],
+        "a finished install drops off"
+    );
+    pause("a");
+    assert!(ctl.is_paused() && ctl.is_cancelled());
+    cancel("c");
+    assert_eq!(downloads().len(), 2);
+    with(|s| *s = State::default());
+}
+
+#[test]
+fn cancel_before_a_pause_takes_effect_still_discards_the_kept_files() {
+    let model_dir = std::env::temp_dir().join(format!("li-cancel-pausing-{}", std::process::id()));
+    let folder = model_dir.join("diffusion_models");
+    std::fs::create_dir_all(&folder).unwrap();
+    for kept in [".klein.safetensors.local-image.part", ".klein.safetensors.local-image.part.json"] {
+        std::fs::write(folder.join(kept), b"kept").unwrap();
+    }
+    let run = Arc::new(Mutex::new(InstallRun { done: 4, total: 10, again: one_file_install(), ..Default::default() }));
+    with(|s| {
+        *s = State::default();
+        s.installs.insert("a".into(), run.clone());
+    });
+    pause("a");
+    cancel("a");
+    // The worker notices the pause only now, after Cancel removed the run from the list.
+    let mut run = run.lock().unwrap();
+    let paused = run.ctl.is_paused();
+    run.stopped(paused, &model_dir);
+    let left = std::fs::read_dir(&folder).unwrap().count();
+    std::fs::remove_dir_all(&model_dir).unwrap();
+    assert_eq!(left, 0, "the pause's partial file and resume record are gone");
+    with(|s| *s = State::default());
 }

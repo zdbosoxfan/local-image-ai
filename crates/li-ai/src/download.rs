@@ -401,6 +401,10 @@ struct TargetLock {
 }
 
 impl TargetLock {
+    fn for_target(dir: &Path, name: &str) -> Result<Self> {
+        Self::acquire(dir.join(format!(".{name}.local-image.lock")), name)
+    }
+
     fn acquire(path: PathBuf, name: &str) -> Result<Self> {
         let busy = || anyhow::anyhow!("{name} is already being downloaded by another Local Image window. Wait for it to finish, then try again.");
         // A holder unlinks the file before unlocking: a lock taken on an unlinked file is stale.
@@ -443,6 +447,27 @@ fn same_file(_: &std::fs::File, path: &Path) -> bool {
     path.exists()
 }
 
+/// The partial file of a download of `name` into `dir`.
+fn partial_path(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!(".{name}.local-image.part"))
+}
+
+/// Removes what a paused download of `dest` kept (the partial file and its resume record).
+pub fn discard_partial(dest: &Path) -> Result<()> {
+    let dir = dest.parent().context("destination has no folder")?;
+    let name = dest.file_name().and_then(|n| n.to_str()).context("destination has no file name")?;
+    let _lock = TargetLock::for_target(dir, name)?;
+    let path = partial_path(dir, name);
+    for path in [path.with_extension("part.json"), path] {
+        if let Err(e) = std::fs::remove_file(&path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(e.into());
+        }
+    }
+    Ok(())
+}
+
 /// Why an attempt stopped short: a dropped connection may be resumed, anything else may not.
 enum Stop {
     Dropped(anyhow::Error),
@@ -450,8 +475,8 @@ enum Stop {
 }
 
 /// The partial file of one download target (`.{name}.local-image.part`, with its
-/// [`ResumeState`] in `….part.json`), held under the target's lock. Dropping it removes both:
-/// only a killed process leaves them behind to be resumed.
+/// [`ResumeState`] in `….part.json`), held under the target's lock. Dropping it removes both,
+/// unless the download was paused: only a pause or a killed process leaves them to be resumed.
 struct Partial {
     path: PathBuf,
     state: PathBuf,
@@ -461,10 +486,14 @@ struct Partial {
     etag: Option<String>,
     bytes: u64,
     sha256: String,
+    keep: bool,
 }
 
 impl Drop for Partial {
     fn drop(&mut self) {
+        if self.keep {
+            return;
+        }
         for path in [&self.path, &self.state] {
             if let Err(e) = std::fs::remove_file(path)
                 && e.kind() != std::io::ErrorKind::NotFound
@@ -483,7 +512,7 @@ impl Partial {
         let on_disk = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         let resume = saved.filter(|s| s.sha256.eq_ignore_ascii_case(sha256) && s.bytes == bytes && s.done < bytes && s.done <= on_disk);
         let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path)?;
-        let mut partial = Self { path, state, file, hasher: Sha256::new(), done: 0, etag: None, bytes, sha256: sha256.to_owned() };
+        let mut partial = Self { path, state, file, hasher: Sha256::new(), done: 0, etag: None, bytes, sha256: sha256.to_owned(), keep: false };
         if let Some(s) = resume {
             partial.file.set_len(s.done)?;
             let mut reader = std::io::Read::take(&partial.file, s.done);
@@ -510,6 +539,18 @@ impl Partial {
         self.file.set_len(at)?;
         self.file.seek(std::io::SeekFrom::Start(at))?;
         Ok(())
+    }
+
+    /// Ends the download with `error`, keeping the bytes received for the next attempt when the
+    /// person paused it.
+    fn stop(&mut self, ctl: &JobControl, error: anyhow::Error) -> anyhow::Error {
+        if ctl.is_paused() && error.is::<Cancelled>() && self.done > 0 {
+            match self.save_state() {
+                Ok(()) => self.keep = true,
+                Err(e) => log::warn!("Could not keep the paused download {}: {e:#}", self.path.display()),
+            }
+        }
+        error
     }
 
     fn save_state(&self) -> Result<()> {
@@ -595,11 +636,11 @@ pub fn download_file_with(url: &str, dest: &Path, bytes: u64, sha256: &str, toke
     std::fs::create_dir_all(dir)?;
     let name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     // Declared before the partial: unwind removes the partial before releasing the lock.
-    let _lock = TargetLock::acquire(dir.join(format!(".{name}.local-image.lock")), name)?;
+    let _lock = TargetLock::for_target(dir, name)?;
     if dest.exists() {
         bail!("{} already exists", dest.display());
     }
-    let mut partial = Partial::open(dir.join(format!(".{name}.local-image.part")), bytes, sha256)?;
+    let mut partial = Partial::open(partial_path(dir, name), bytes, sha256)?;
     let needed = (bytes - partial.done).checked_add(256 << 20).context("Download size exceeds the supported range")?;
     if let Some(free) = free_space(dir)
         && free < needed
@@ -619,11 +660,13 @@ pub fn download_file_with(url: &str, dest: &Path, bytes: u64, sha256: &str, toke
                 log::info!("Download of {name} dropped at {} of {}; resuming: {e:#}", human_bytes(partial.done), human_bytes(bytes));
                 partial.save_state()?;
                 for _ in 0..10 {
-                    ctl.check()?;
+                    if let Err(e) = ctl.check() {
+                        return Err(partial.stop(ctl, e));
+                    }
                     std::thread::sleep(Duration::from_millis(100));
                 }
             }
-            Err(Stop::Fatal(e)) => return Err(e),
+            Err(Stop::Fatal(e)) => return Err(partial.stop(ctl, e)),
         }
     }
     let got = hex::encode(std::mem::take(&mut partial.hasher).finalize());

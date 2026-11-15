@@ -14,12 +14,7 @@ use li_ui_kit::icon_data::ICONS;
 #[cfg(test)]
 use li_ui_kit::icons::exists;
 use li_ui_kit::icons::image;
-/// Paint an icon centred in `rect`.
-pub fn paint(ui: &egui::Ui, rect: Rect, name: &str, size: f32, tint: Color32) {
-    li_ui_kit::icons::install(ui.ctx());
-    let r = Rect::from_center_size(rect.center(), Vec2::splat(size));
-    image(name, size, tint).paint_at(ui, r);
-}
+pub use li_ui_kit::icons::{button_chrome, paint};
 
 /// An icon as the pointer, above every window: `name` with its hotspot `hot` (a fraction of the
 /// icon box) on `p`, white with a dark outline so it reads on any image. The caller hides the OS
@@ -185,36 +180,9 @@ pub fn tool_icon_name(t: Tool) -> &'static str {
     }
 }
 
-/// Selected and hover fill shared by square icon buttons. Returns the icon tint.
-pub fn button_chrome(ui: &egui::Ui, rect: Rect, selected: bool, hovered: bool) -> Color32 {
-    let t = Tokens::get(ui.ctx());
-    if selected {
-        ui.painter().rect_filled(rect, t.radius_sm, t.accent_soft);
-        ui.painter().rect_stroke(rect, t.radius_sm, egui::Stroke::new(1.0, t.accent_border), egui::StrokeKind::Inside);
-    } else if hovered {
-        ui.painter().rect_filled(rect, t.radius_sm, t.hover);
-    }
-    if selected {
-        t.accent_text
-    } else if hovered {
-        t.text
-    } else {
-        t.icon
-    }
-}
-
 /// Square icon button: transparent until hovered; `selected` gets the accent treatment.
 pub fn button(ui: &mut egui::Ui, name: &str, box_size: f32, selected: bool, tooltip: &str) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(box_size), Sense::click());
-    let tint = button_chrome(ui, rect, selected, resp.hovered());
-    paint(ui, rect, name, (box_size * 0.52).round(), tint);
-    if tooltip.is_empty() {
-        resp
-    } else {
-        let label = tl!(tooltip);
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, resp.enabled(), label));
-        resp.on_hover_text(label)
-    }
+    li_ui_kit::icons::button(ui, name, box_size, selected, if tooltip.is_empty() { "" } else { tl!(tooltip) })
 }
 
 /// Rail toggle: "on" gets a quiet filled background and full-strength icon (no accent).

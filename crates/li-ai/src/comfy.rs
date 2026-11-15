@@ -78,9 +78,13 @@ impl Stage {
 /// crate's [`Stage`] (it derefs to it: `cancel`, `is_cancelled`, `set_stage`, `set_message`,
 /// `fraction`, `cancel_flag`, `interrupt` for `pc-raster` algorithms…). Only two methods differ:
 /// [`JobControl::set_step`] also enters [`Stage::Sampling`], and [`JobControl::check`] returns an
-/// `anyhow` error (still `is::<Cancelled>()`).
+/// `anyhow` error (still `is::<Cancelled>()`). [`JobControl::pause`] is a cancellation that a
+/// model download answers by keeping what it has.
 #[derive(Clone, Debug, Default)]
-pub struct JobControl(lightcraft_sysmem::JobCtl<Stage>);
+pub struct JobControl {
+    ctl: lightcraft_sysmem::JobCtl<Stage>,
+    paused: Arc<AtomicBool>,
+}
 
 impl JobControl {
     pub fn new() -> Self {
@@ -88,33 +92,42 @@ impl JobControl {
     }
     /// The shared job handle (for runners and code written against `JobCtl`).
     pub fn ctl(&self) -> &lightcraft_sysmem::JobCtl<Stage> {
-        &self.0
+        &self.ctl
     }
     /// Stage, sampling step and message (a snapshot).
     pub fn progress(&self) -> Progress {
-        self.0.status()
+        self.ctl.status()
     }
     /// Sampling step `value / max` (enters [`Stage::Sampling`]).
     pub fn set_step(&self, value: u32, max: u32) {
-        self.0.set_stage(Stage::Sampling);
-        self.0.set_step(value, max);
+        self.ctl.set_stage(Stage::Sampling);
+        self.ctl.set_step(value, max);
     }
     /// Fails with a "cancelled" error once cancellation was requested.
     pub fn check(&self) -> Result<()> {
-        Ok(self.0.check()?)
+        Ok(self.ctl.check()?)
+    }
+    /// Cancels, asking a download to keep its partial file so the next download of the same file
+    /// continues from there.
+    pub fn pause(&self) {
+        self.paused.store(true, Ordering::SeqCst);
+        self.ctl.cancel();
+    }
+    pub fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::SeqCst)
     }
 }
 
 impl std::ops::Deref for JobControl {
     type Target = lightcraft_sysmem::JobCtl<Stage>;
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.ctl
     }
 }
 
 impl From<lightcraft_sysmem::JobCtl<Stage>> for JobControl {
     fn from(ctl: lightcraft_sysmem::JobCtl<Stage>) -> Self {
-        Self(ctl)
+        Self { ctl, paused: Default::default() }
     }
 }
 

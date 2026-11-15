@@ -1864,6 +1864,7 @@ impl PhotocraftApp {
     /// Install fonts, image loaders and the theme. Call from the app creator when possible so the
     /// very first frame renders; otherwise `logic` does it and the first frame is skipped.
     pub fn setup_context(ctx: &egui::Context, kind: theme::ThemeKind) {
+        li_ai_ui::set_services(&model_browser::AiServices);
         theme::install_fonts(ctx);
         egui_extras::install_image_loaders(ctx);
         theme::apply(ctx, kind);
@@ -2388,3 +2389,6 @@ mod reasons_ux_tests;
 
 #[cfg(test)]
 mod widget_tests;
+
+#[cfg(test)]
+mod model_panels_tests;

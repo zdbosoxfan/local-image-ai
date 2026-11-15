@@ -23,6 +23,8 @@ photocraft-pdf.workspace = true
 photocraft-affinity.workspace = true
 # local-image: AI services and image buffers.
 li-ai = { workspace = true }
+# The Model Browser, shared with Local Image AI.
+li-ai-ui = { path = "../li-ai-ui" }
 li-seg = { workspace = true }
 li-raster = { path = "../li-raster" }
 li-matte = { path = "../li-matte" }
@@ -70,6 +72,7 @@ rayon = { workspace = true }
 sys-locale = "=0.3.2"
 
 [dev-dependencies]
+li-ai-ui = { path = "../li-ai-ui", features = ["test-support"] }
 photocraft-pathops = { workspace = true }
 egui_kittest = { workspace = true, features = ["wgpu", "snapshot", "eframe"] }
 # Deterministic CPU kittest renderer for UI screenshots (J7).
@@ -87,6 +90,6 @@ toml = "1"
 
 [features]
 # Synthetic scenes used only by the offscreen snapshot example.
-snapshot-fixtures = []
+snapshot-fixtures = ["li-ai-ui/snapshot-fixtures"]
 default = ["pdf-import-integrated"]
 pdf-import-integrated = ["photocraft-engine/pdf-import-integrated"]

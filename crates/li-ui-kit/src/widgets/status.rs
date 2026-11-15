@@ -61,7 +61,7 @@ pub fn overlay_chip(ui: &mut Ui, label: &str, tone: Tone) -> Response {
 fn chip(ui: &mut Ui, icon: &str, label: &str, fill: Color32, ink: Color32) -> Response {
     let icon_width = if icon.is_empty() { 0.0 } else { STATUS_ICON_BOX };
     let width = (ui.available_width() - 2.0 * CHIP_PADDING_X - icon_width).max(0.0);
-    let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), theme::medium(CHIP_FONT), ink);
+    let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), crate::fonts::medium(CHIP_FONT), ink);
     job.wrap = egui::text::TextWrapping::truncate_at_width(width);
     let galley = ui.painter().layout_job(job);
     let elided = galley.elided;
@@ -89,7 +89,8 @@ mod tests {
         let mut first = true;
         let mut h = egui_kittest::Harness::builder().with_size(vec2(300.0, 180.0)).build_ui(move |ui| {
             if first {
-                crate::PhotocraftApp::setup_context(ui.ctx(), crate::theme::ThemeKind::Pro);
+                crate::fonts::install_editor(ui.ctx());
+                crate::theme::apply(ui.ctx(), crate::theme::ThemeKind::Pro);
                 first = false;
                 return;
             }
@@ -104,7 +105,7 @@ mod tests {
         for label in ["Create", "Installed"] {
             assert!((h.get_by_label(label).rect().height() - small).abs() < 0.1);
         }
-        li_ui_kit::fonts::set_ui_font_size(&h.ctx, li_ui_kit::fonts::FontSize::Large);
+        crate::fonts::set_ui_font_size(&h.ctx, crate::fonts::FontSize::Large);
         h.run_steps(6);
         assert!(h.get_by_label("Verified").rect().height() > small);
         for label in ["Verified", "Create", "Installed"] {

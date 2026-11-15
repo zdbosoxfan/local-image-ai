@@ -1,0 +1,30 @@
+[package]
+name = "li-ai-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The AI panels Local Image and Local Image AI share: the model browser and the model library"
+
+[lints]
+workspace = true
+
+[features]
+# Hooks the apps' own tests use to drive the panels without network or downloads.
+test-support = []
+# Synthetic scenes for the editor's offscreen snapshot example.
+snapshot-fixtures = []
+
+[dependencies]
+anyhow.workspace = true
+egui.workspace = true
+image.workspace = true
+li-ai.workspace = true
+li-i18n.workspace = true
+li-seg.workspace = true
+li-ui-kit.workspace = true
+lightcraft-sysmem.workspace = true
+log.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+egui_kittest.workspace = true

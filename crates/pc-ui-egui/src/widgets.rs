@@ -5,7 +5,7 @@ use egui::{Align2, Color32, CornerRadius, Rect, Response, Sense, Stroke, StrokeK
 
 use crate::theme::{self, Tokens};
 use li_commands::widgets::menu_row_button;
-pub use li_ui_kit::widgets::{checker, chevron_icon, disabled_reason_tooltip, surface};
+pub use li_ui_kit::widgets::{ButtonRole, DialogButton, checker, chevron_icon, disabled_reason_tooltip, surface};
 
 /// An accent insertion line on one edge of `r` while a drag hovers it (vertical: on its left or,
 /// `after`, right edge; else on its top or bottom).
@@ -338,101 +338,9 @@ pub fn secondary_button(ui: &mut Ui, label: &str, min_width: f32) -> Response {
     li_ui_kit::widgets::secondary_button(ui, tl!(label), min_width)
 }
 
-/// What a dialog button does, which decides where the platform's button order puts it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ButtonRole {
-    /// The default answer (OK, Save, Yes), drawn as the primary button.
-    Default,
-    /// Another answer that closes the dialog (Don't Save, No).
-    Alternate,
-    /// Closes the dialog without acting.
-    Cancel,
-    /// Acts but keeps the dialog open (Apply).
-    Apply,
-}
-
-impl ButtonRole {
-    /// Position from the left in the platform's order. Windows and Linux put the default action
-    /// first (OK Cancel Apply, Yes No Cancel); macOS puts it last, in the corner, with Cancel beside
-    /// it and the other answers further left (Don't Save, Cancel, Save).
-    fn slot(self, mac: bool) -> u8 {
-        match (self, mac) {
-            (Self::Default, false) | (Self::Alternate, true) => 0,
-            (Self::Alternate, false) | (Self::Cancel, true) => 1,
-            (Self::Cancel, false) | (Self::Apply, true) => 2,
-            (Self::Apply, false) | (Self::Default, true) => 3,
-        }
-    }
-}
-
-/// One button of a [`dialog_buttons`] row.
-#[derive(Clone, Copy)]
-pub struct DialogButton<'a> {
-    pub role: ButtonRole,
-    pub label: &'a str,
-    pub min_width: f32,
-    pub enabled: bool,
-    /// Take keyboard focus this frame (see [`DialogButton::focus`]).
-    pub focus: bool,
-}
-
-impl<'a> DialogButton<'a> {
-    pub fn new(role: ButtonRole, label: &'a str, min_width: f32) -> Self {
-        Self { role, label, min_width, enabled: true, focus: false }
-    }
-
-    pub fn enabled(self, enabled: bool) -> Self {
-        Self { enabled, ..self }
-    }
-
-    /// Asks for keyboard focus for this button: from there the arrow keys move between the row's
-    /// buttons and Enter or Space presses the focused one.
-    pub fn focus(self, focus: bool) -> Self {
-        Self { focus, ..self }
-    }
-}
-
-/// A dialog's button row at the cursor, in the platform's order (see [`ButtonRole`]): every modal
-/// draws its buttons through this, so they all agree. Inside a right-to-left row it sits at the
-/// right edge. The buttons are laid out left to right, so Tab walks them in reading order.
-/// Returns the role of the button clicked this frame.
+/// A dialog's button row; labels are translated here (see [`li_ui_kit::widgets::dialog_buttons`]).
 pub fn dialog_buttons(ui: &mut Ui, buttons: &[DialogButton]) -> Option<ButtonRole> {
-    let mac = ui.ctx().os() == egui::os::OperatingSystem::Mac;
-    let gap = ui.spacing().item_spacing.x;
-    let size = buttons.iter().fold(Vec2::ZERO, |acc, b| {
-        let s = button_size(ui, b.label, b.min_width);
-        vec2(acc.x + s.x, acc.y.max(s.y))
-    }) + vec2(gap * buttons.len().saturating_sub(1) as f32, 0.0);
-    ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
-        let mut hit = None;
-        for slot in 0..4 {
-            for b in buttons.iter().filter(|b| b.role.slot(mac) == slot) {
-                let r = ui
-                    .add_enabled_ui(b.enabled, |ui| {
-                        if b.role == ButtonRole::Default { primary_button(ui, b.label, b.min_width) } else { secondary_button(ui, b.label, b.min_width) }
-                    })
-                    .inner;
-                ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new(("dialog-button-role", b.role as u8)), r.rect));
-                if b.focus && b.enabled {
-                    r.request_focus();
-                }
-                if r.clicked() {
-                    hit = Some(b.role);
-                }
-            }
-        }
-        hit
-    })
-    .inner
-}
-
-/// The size of a primary or secondary button: its label plus padding, at least `min_width` wide.
-fn button_size(ui: &Ui, label: &str, min_width: f32) -> Vec2 {
-    button_layout(ui, label, min_width, Tokens::get(ui.ctx()).text).1
-}
-
-fn button_layout(ui: &Ui, label: &str, min_width: f32, fg: Color32) -> (std::sync::Arc<egui::Galley>, Vec2) {
-    li_ui_kit::widgets::button_layout(ui, tl!(label), min_width, fg)
+    li_ui_kit::widgets::dialog_buttons(ui, buttons, li_i18n::t)
 }
 
 /// Cached RGB data; drawing work is bounded by the 256 display bins, never the image size.
@@ -473,17 +381,7 @@ pub fn hue_stops() -> Vec<Color32> {
 
 /// A compact labelled dropdown in the studio style.
 pub fn dropdown<T: PartialEq + Clone>(ui: &mut Ui, id: &str, current: &mut T, options: &[(T, &str)], width: f32) -> bool {
-    let label = options.iter().find(|(v, _)| v == current).map(|(_, l)| tl!(l)).unwrap_or("—");
-    let mut changed = false;
-    dropdown_menu(ui, id, label, width, |ui| {
-        for (v, l) in options {
-            if ui.selectable_label(v == current, tl!(l)).clicked() {
-                *current = v.clone();
-                changed = true;
-            }
-        }
-    });
-    changed
+    li_ui_kit::widgets::dropdown(ui, id, current, options, width, li_i18n::t)
 }
 
 /// The same dropdown shell for grouped choices with icons, hints and trailing actions.
@@ -1112,11 +1010,8 @@ pub fn cpu_batch_estimate(ui: &mut egui::Ui, estimate: li_seg::estimate::Estimat
     ui.label(egui::RichText::new(estimate.batch_label()).color(if estimate.warning() { t.warning } else { t.text_dim }));
 }
 
-mod navigation;
-mod status;
+pub use li_ui_kit::widgets::{Tone, nav_row, overlay_chip, status_chip, status_icon, tag_chip};
 pub use li_ui_kit::widgets::{primary_button as primary_button_translated, secondary_button as secondary_button_translated};
-pub use navigation::nav_row;
-pub use status::{Tone, overlay_chip, status_chip, status_icon, tag_chip};
 
 #[cfg(test)]
 #[path = "widgets/numeric_input_tests.rs"]

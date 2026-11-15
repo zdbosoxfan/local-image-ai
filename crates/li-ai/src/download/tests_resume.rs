@@ -136,3 +136,58 @@ fn a_second_download_of_the_same_target_is_refused_while_the_first_runs() {
     assert!(names(&dir).is_empty(), "{:?}", names(&dir));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Pause stops a download and keeps its bytes; the next download of the file continues there.
+#[test]
+fn a_paused_download_keeps_its_bytes_and_the_next_one_continues() {
+    let (release, held) = mpsc::channel::<()>();
+    let (url, server) = serve(vec![
+        Box::new(move |mut stream, _| {
+            stream.write_all(b"HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nContent-Length: 10\r\nConnection: close\r\n\r\nabcd").unwrap();
+            held.recv_timeout(Duration::from_secs(4)).ok();
+        }),
+        Box::new(|mut stream, request| {
+            assert!(request.contains("range: bytes=4-"), "{request}");
+            stream
+                .write_all(
+                    b"HTTP/1.1 206 Partial Content\r\nETag: \"v1\"\r\nContent-Range: bytes 4-9/10\r\nContent-Length: 6\r\nConnection: close\r\n\r\nefghij",
+                )
+                .unwrap();
+        }),
+    ]);
+    let dir = directory();
+    let dest = dir.join("weights.bin");
+    let ctl = JobControl::new();
+    let (control, target, address) = (ctl.clone(), dest.clone(), url.clone());
+    let (progress, got) = mpsc::sync_channel(1);
+    let worker = thread::spawn(move || {
+        download_file(&address, &target, 10, &sha(b"abcdefghij"), &control, &|n| {
+            progress.try_send(n).ok();
+        })
+    });
+    assert_eq!(got.recv_timeout(Duration::from_secs(3)).unwrap(), 4);
+    ctl.pause();
+    assert!(worker.join().unwrap().unwrap_err().is::<Cancelled>());
+    release.send(()).unwrap();
+    assert_eq!(names(&dir), [".weights.bin.local-image.part", ".weights.bin.local-image.part.json"]);
+    let last = std::cell::Cell::new(0);
+    download_file(&url, &dest, 10, &sha(b"abcdefghij"), &JobControl::new(), &|n| last.set(n)).unwrap();
+    server.join().unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap(), b"abcdefghij");
+    assert_eq!(last.get(), 10);
+    assert_eq!(names(&dir), ["weights.bin"]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Cancelling a paused download throws away what it kept, and nothing else in the folder.
+#[test]
+fn discarding_a_paused_download_removes_its_partial_and_record() {
+    let dir = directory();
+    std::fs::write(dir.join(".weights.bin.local-image.part"), b"abcd").unwrap();
+    std::fs::write(dir.join(".weights.bin.local-image.part.json"), b"{}").unwrap();
+    std::fs::write(dir.join("other.bin"), b"keep").unwrap();
+    discard_partial(&dir.join("weights.bin")).unwrap();
+    assert_eq!(names(&dir), ["other.bin"]);
+    discard_partial(&dir.join("weights.bin")).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
