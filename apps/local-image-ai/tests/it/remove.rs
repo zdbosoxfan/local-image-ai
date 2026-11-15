@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use li_ai::mock::MockComfy;
 use li_ai_doc::{JobKind, Mask};
 use local_image_ai::App;
@@ -120,4 +120,20 @@ fn a_result_layer_shows_in_one_layers_card() {
     doc.attach_result(job, patch, serde_json::json!({})).unwrap();
     h.run_steps(2);
     assert_eq!(h.query_all_by_label("1 edit").count(), 1);
+}
+
+#[test]
+fn a_result_layer_card_fits_the_inspector() {
+    let mut h = harness();
+    let doc = &mut h.state_mut().state.doc_mut().unwrap().doc;
+    let job = doc.start_job(JobKind::Remove).unwrap();
+    let r = job.rect();
+    let patch = Image::from_u8(r.width(), r.height(), ChannelLayout::Rgba, vec![200; r.width() as usize * r.height() as usize * 4]).unwrap();
+    doc.attach_result(job, patch, serde_json::json!({})).unwrap();
+    h.run_steps(3);
+    let bounds = |label: &str| h.get_by_label(label).accesskit_node().bounding_box().unwrap();
+    // The rightmost compare pill, "Original", is the toggle of that name.
+    let original = h.get_all_by_label("Original").find(|n| n.accesskit_node().toggled().is_some()).unwrap();
+    let (compare, heading) = (original.accesskit_node().bounding_box().unwrap().x1, bounds("Layers").x0);
+    assert!(compare <= heading, "the canvas's compare row ({compare}) runs into the inspector ({heading})");
 }

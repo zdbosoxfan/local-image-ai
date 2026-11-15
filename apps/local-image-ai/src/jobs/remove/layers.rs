@@ -4,8 +4,12 @@
 use egui::{Rect, RichText, Stroke, Ui, Vec2};
 use li_ai_doc::{Document, JobKind, Layer, LayerId};
 use li_i18n::tl;
+use li_ui_kit::slider::{self, Scale};
 use li_ui_kit::theme::Tokens;
 use li_ui_kit::widgets::{self, Profile};
+
+/// Room for the opacity percentage after its slider.
+const PERCENT_WIDTH: f32 = 36.0;
 
 enum Action {
     Show(LayerId, bool),
@@ -108,11 +112,16 @@ fn card(ui: &mut Ui, t: &Tokens, layer: &Layer, number: usize, can_retry: bool, 
 fn opacity(ui: &mut Ui, layer: &Layer, actions: &mut Vec<Action>) {
     let key = ui.id().with(("opacity", layer.id));
     let mut percent = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(layer.opacity * 100.0);
-    let response = ui.horizontal(|ui| {
-        ui.label(tl!("Opacity"));
-        ui.add(egui::Slider::new(&mut percent, 0.0..=100.0).suffix("%").integer())
-    });
-    let response = response.inner;
+    let response = ui
+        .horizontal(|ui| {
+            ui.label(tl!("Opacity"));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_sized([PERCENT_WIDTH, ui.available_height()], egui::Label::new(format!("{percent:.0}%")));
+                slider::editor(ui, &mut percent, Scale { min: 0.0, max: 100.0, step: Some(1.0) }, None)
+            })
+            .inner
+        })
+        .inner;
     if response.dragged() {
         ui.data_mut(|d| d.insert_temp(key, percent));
     } else {
