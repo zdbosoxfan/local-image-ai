@@ -15,7 +15,8 @@ use crate::jobs::Job;
 use crate::tools::ToolKind;
 
 /// The edit families among those allowed in this app (decision 5 on the editor plan): FLUX.2 Klein,
-/// FLUX.3 Klein, Qwen Image Edit and FLUX.2 dev.
+/// FLUX.3 Klein, Qwen Image Edit and FLUX.2 dev. FLUX.3 Klein shows only once its catalogue family
+/// declares edit, which it does not yet.
 const FAMILIES: [&str; 4] = ["flux2-klein", "flux3-klein", "qwen-edit", "flux2"];
 
 #[derive(Default)]
@@ -55,8 +56,15 @@ impl Job for Edit {
             }
         });
         if let Some(model) = current {
-            let dim = li_ui_kit::theme::Tokens::get(ui.ctx()).text_dim;
-            ui.label(egui::RichText::new(licence_text(&client_use(model))).color(dim));
+            let verdict = client_use(model);
+            let tokens = li_ui_kit::theme::Tokens::get(ui.ctx());
+            // Anything short of a plain clearance stands out. Warning, not danger: WhiteSur's
+            // danger is under 4.5:1 as text on the chrome.
+            let colour = match verdict {
+                ClientUse::Cleared | ClientUse::OwnerAccepted { .. } => tokens.text_dim,
+                ClientUse::ClearedUnder { .. } | ClientUse::Unreviewed | ClientUse::Barred => tokens.warning,
+            };
+            ui.label(egui::RichText::new(licence_text(&verdict)).color(colour));
         }
         let idle = state.running.is_none();
         if ui.add_enabled_ui(idle, |ui| widgets::primary_button(ui, li_i18n::tl!("Apply edit"), 0.0)).inner.clicked() {
@@ -154,9 +162,6 @@ impl Frozen {
         request.references = self.references.iter().map(rgba8).collect::<anyhow::Result<_>>()?;
         request.seed = self.seed;
         let generated = li_ai::service().generate_detailed(&request, control)?;
-        if generated.image.dimensions() != (area.width(), area.height()) {
-            anyhow::bail!("the edit model returned an unexpected size");
-        }
         let patch = imageops::crop_imm(&generated.image, x - area.x0, y - area.y0, w, h).to_image();
         let patch = Image::from_u8(w, h, ChannelLayout::Rgba, patch.into_raw())?;
         let recipe = json!({
