@@ -110,7 +110,8 @@ impl Job for Edit {
             Some(layer) => open.doc.retry_job(layer)?,
             None => open.doc.start_job(li_ai_doc::JobKind::Edit)?,
         };
-        let frozen = Frozen { doc: open.key, job, image: open.doc.flatten(), references, model, instruction, seed: li_ai::ops::new_seed() };
+        let image = open.doc.flatten_for(&job);
+        let frozen = Frozen { doc: open.key, job, image, references, model, instruction, seed: li_ai::ops::new_seed() };
         let label = format!("{} - {}", li_i18n::tl!("Edit"), model.info().label);
         Ok(Running::spawn(ctx, label, move |control| frozen.run(control)))
     }
@@ -120,7 +121,7 @@ impl Job for Edit {
 struct Frozen {
     doc: u64,
     job: li_ai_doc::Job,
-    /// The visible image: the base with every visible result layer.
+    /// The visible image without the layer the result joins.
     image: Image,
     references: Vec<Image>,
     model: ModelId,

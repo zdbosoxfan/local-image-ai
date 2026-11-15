@@ -70,5 +70,9 @@ fn an_edit_changes_only_the_selection_and_try_again_adds_a_candidate() {
     let seeds: Vec<_> = layer.candidates.iter().map(|c| c.recipe["seed"].clone()).collect();
     assert_ne!(seeds[0], seeds[1], "Try again uses a new seed");
     assert_eq!(layer.candidates[1].recipe["prompt"], "make the stone darker");
+    // The mock's edit is the same for the same prompt and input, so a fresh sample of the same edit
+    // matches the first; editing the first result again would not.
+    let patches: Vec<_> = layer.candidates.iter().map(|c| c.patch.to_rgba8()).collect();
+    assert!(patches[0] == patches[1], "Try again edits the photo, not the result it replaces");
     li_ai::set_service_override(None);
 }
