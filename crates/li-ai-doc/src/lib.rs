@@ -302,6 +302,11 @@ impl Document {
         composite::flatten(&self.base, &self.layers)
     }
 
+    /// [`Self::flatten`] with only the visible layers under `layer`: what "Try again" repairs.
+    pub fn flatten_below(&self, layer: LayerId) -> Result<Image, Error> {
+        Ok(composite::flatten(&self.base, &self.layers[..self.index_of(layer)?]))
+    }
+
     fn index_of(&self, id: LayerId) -> Result<usize, Error> {
         self.layers.iter().position(|l| l.id == id).ok_or(Error::NoLayer)
     }

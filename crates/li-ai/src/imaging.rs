@@ -228,25 +228,44 @@ pub fn poisson_blend_frame(original: &RgbFrame, generated: &RgbFrame, mask: &Gra
     if b.width() < 4 || b.height() < 4 {
         return RgbFrame::from_fn(original.width, original.height, |x, y| if inside(x as u32, y as u32) { generated.get(x, y) } else { original.get(x, y) });
     }
-    // Work in the bbox grown by one pixel (the Dirichlet boundary ring).
-    let r = b.expand(1, w, h);
+    // Work in the bbox grown by the 3 px ring the boundary values are taken from.
+    let r = b.expand(3, w, h);
     let (rw, rh) = (r.width() as usize, r.height() as usize);
     let n = rw * rh;
-    let mut unknown = vec![false; n];
-    // Boundary values: original − generated outside the selection.
-    let mut boundary = vec![[0f32; 3]; n];
-    for y in 0..rh {
-        for x in 0..rw {
-            let (gx, gy) = (r.x0 + x as u32, r.y0 + y as u32);
-            let i = y * rw + x;
-            let on_edge = gx == 0 || gy == 0 || gx == w - 1 || gy == h - 1;
-            if inside(gx, gy) && !on_edge {
-                unknown[i] = true;
-            } else {
-                let o = original.get(gx as usize, gy as usize);
-                let g = generated.get(gx as usize, gy as usize);
-                boundary[i] = [o[0] - g[0], o[1] - g[1], o[2] - g[2]];
+    // Selected pixels on the document edge stay unknown too: the solver treats the edge as
+    // Neumann, so the removed object's own pixels there never become boundary values.
+    let unknown: Vec<bool> = (0..n).map(|i| inside(r.x0 + (i % rw) as u32, r.y0 + (i / rw) as u32)).collect();
+    // Boundary values: original − generated outside the selection. Unknown cells start at zero,
+    // which a selection with no known cell at all keeps.
+    let raw: Vec<[f32; 3]> = (0..n)
+        .map(|i| {
+            if unknown[i] {
+                return [0.0; 3];
             }
+            let (gx, gy) = (r.x0 as usize + i % rw, r.y0 as usize + i / rw);
+            let (o, g) = (original.get(gx, gy), generated.get(gx, gy));
+            [o[0] - g[0], o[1] - g[1], o[2] - g[2]]
+        })
+        .collect();
+    // A single dark speck or antialiased edge pixel next to the selection would tint the whole
+    // fill, so each boundary pixel takes the median over the 1-3 px ring in its 5x5 neighbourhood.
+    let dist = distance_to(&unknown, rw, rh, 4);
+    let mut boundary = raw.clone();
+    let mut window: [Vec<f32>; 3] = Default::default();
+    for i in (0..n).filter(|&i| dist[i] == 1) {
+        let (x, y) = (i % rw, i / rw);
+        window.iter_mut().for_each(Vec::clear);
+        for yy in y.saturating_sub(2)..(y + 3).min(rh) {
+            for xx in x.saturating_sub(2)..(x + 3).min(rw) {
+                let j = yy * rw + xx;
+                if (1..=3).contains(&dist[j]) {
+                    (0..3).for_each(|k| window[k].push(raw[j][k]));
+                }
+            }
+        }
+        for k in 0..3 {
+            let mid = window[k].len() / 2;
+            boundary[i][k] = *window[k].select_nth_unstable_by(mid, f32::total_cmp).1;
         }
     }
     let field = solve_membrane(rw, rh, &unknown, &boundary);
@@ -259,8 +278,7 @@ pub fn poisson_blend_frame(original: &RgbFrame, generated: &RgbFrame, mask: &Gra
                 continue;
             }
             let g = generated.get(gx, gy);
-            let c = if unknown[i] { field[i] } else { boundary[i] };
-            out.set(gx, gy, [0, 1, 2].map(|k| (g[k] + c[k]).clamp(0.0, 1.0)));
+            out.set(gx, gy, [0, 1, 2].map(|k| (g[k] + field[i][k]).clamp(0.0, 1.0)));
         }
     }
     out
@@ -294,10 +312,10 @@ fn solve_membrane(w: usize, h: usize, unknown: &[bool], boundary: &[[f32; 3]]) -
                 for k in 0..3 {
                     cb[i][k] /= cnt[i];
                 }
-                // A coarse cell with any known fine cell stays a boundary only if fully known.
-                if cu[i] && cnt[i] >= 4.0 {
-                    cu[i] = false;
-                }
+                // Any known fine cell makes the coarse cell known; otherwise the one-pixel ring
+                // around a boxy selection vanishes at the first coarse level and the correction
+                // never reaches the middle.
+                cu[i] = false;
             }
         }
         let coarse = solve_membrane(cw, ch, &cu, &cb);
@@ -342,6 +360,110 @@ fn solve_membrane(w: usize, h: usize, unknown: &[bool], boundary: &[[f32; 3]]) -
         }
     }
     x
+}
+
+/// Chessboard distance from each pixel to the nearest `inside` pixel (0 inside), saturating at
+/// `limit`.
+fn distance_to(inside: &[bool], w: usize, h: usize, limit: u32) -> Vec<u32> {
+    let mut d: Vec<u32> = inside.iter().map(|&i| if i { 0 } else { limit }).collect();
+    let at = |d: &[u32], x: isize, y: isize| if x < 0 || y < 0 || x >= w as isize || y >= h as isize { limit } else { d[y as usize * w + x as usize] };
+    for y in 0..h as isize {
+        for x in 0..w as isize {
+            let m = [(-1, 0), (-1, -1), (0, -1), (1, -1)].iter().map(|(dx, dy)| at(&d, x + dx, y + dy)).min().unwrap_or(limit);
+            let i = y as usize * w + x as usize;
+            d[i] = d[i].min(m.saturating_add(1)).min(limit);
+        }
+    }
+    for y in (0..h as isize).rev() {
+        for x in (0..w as isize).rev() {
+            let m = [(1, 0), (1, 1), (0, 1), (-1, 1)].iter().map(|(dx, dy)| at(&d, x + dx, y + dy)).min().unwrap_or(limit);
+            let i = y as usize * w + x as usize;
+            d[i] = d[i].min(m.saturating_add(1)).min(limit);
+        }
+    }
+    d
+}
+
+/// Robust standard deviation (scaled median absolute value) of zero-mean samples.
+fn robust_sigma(mut v: Vec<f32>) -> f32 {
+    if v.is_empty() {
+        return 0.0;
+    }
+    v.iter_mut().for_each(|x| *x = x.abs());
+    let mid = v.len() / 2;
+    1.4826 * *v.select_nth_unstable_by(mid, f32::total_cmp).1
+}
+
+/// Restores the grain a fill generated below native resolution lost. The high frequencies (the
+/// image minus its σ = 1 Gaussian) are measured per channel in a 4-32 px ring outside the
+/// selection and inside the fill, and the missing part is added as Gaussian grain seeded by
+/// `seed`, with the ring's correlation between channels.
+pub fn restore_grain(fill: &mut RgbFrame, mask: &GrayImage, seed: u64) {
+    use rand::{Rng, SeedableRng};
+    const MIN_SAMPLES: usize = 64;
+    let (w, h) = mask.dimensions();
+    let Some(b) = bbox(mask, 0) else { return };
+    let win = b.expand(33, w, h);
+    let (ww, wh) = (win.width() as usize, win.height() as usize);
+    let (ox, oy) = (win.x0 as usize, win.y0 as usize);
+    let sub = fill.crop(ox, oy, ww, wh);
+    let high_pass = |f: &RgbFrame| f.zip_map(&f.gaussian(1.0), |a, b| [a[0] - b[0], a[1] - b[1], a[2] - b[2]]);
+    let hp = high_pass(&sub);
+    let selected: Vec<bool> = (0..ww * wh).map(|i| mask.get_pixel(win.x0 + (i % ww) as u32, win.y0 + (i / ww) as u32)[0] > 0).collect();
+    let outside: Vec<bool> = selected.iter().map(|s| !s).collect();
+    let (d_out, d_in) = (distance_to(&selected, ww, wh, 33), distance_to(&outside, ww, wh, 3));
+    let ring: Vec<usize> = (0..ww * wh).filter(|&i| (4..=32).contains(&d_out[i])).collect();
+    let interior: Vec<usize> = (0..ww * wh).filter(|&i| d_in[i] >= 3).collect();
+    if ring.len() < MIN_SAMPLES || interior.len() < MIN_SAMPLES {
+        return;
+    }
+    let sigma = |f: &RgbFrame, at: &[usize], k: usize| robust_sigma(at.iter().map(|&i| f.data[i][k]).collect());
+    let missing: [f32; 3] = std::array::from_fn(|k| (sigma(&hp, &ring, k).powi(2) - sigma(&hp, &interior, k).powi(2)).max(0.0).sqrt());
+    if missing.iter().all(|&m| m == 0.0) {
+        return;
+    }
+    let correlation = {
+        let corr = |a: usize, c: usize| {
+            let (mut ab, mut aa, mut cc) = (0f64, 0f64, 0f64);
+            for &i in &ring {
+                let (x, y) = (hp.data[i][a] as f64, hp.data[i][c] as f64);
+                ab += x * y;
+                aa += x * x;
+                cc += y * y;
+            }
+            if aa > 0.0 && cc > 0.0 { ab / (aa * cc).sqrt() } else { 0.0 }
+        };
+        (((corr(0, 1) + corr(1, 2) + corr(0, 2)) / 3.0).clamp(0.0, 1.0)) as f32
+    };
+    let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
+    let mut normal = move || {
+        let (u, v) = (1.0 - rng.random::<f32>(), rng.random::<f32>());
+        (-2.0 * u.ln()).sqrt() * (std::f32::consts::TAU * v).cos()
+    };
+    let (shared, own) = (correlation.sqrt(), (1.0 - correlation).sqrt());
+    let noise = RgbFrame::from_vec(
+        ww,
+        wh,
+        (0..ww * wh)
+            .map(|_| {
+                let z = normal();
+                [own * normal() + shared * z, own * normal() + shared * z, own * normal() + shared * z]
+            })
+            .collect(),
+    )
+    .expect("one sample per pixel");
+    // Scale by the noise's own measured high-pass level, so the added grain matches what the
+    // ring measurement sees whatever the filter's gain.
+    let noise_hp = high_pass(&noise);
+    let gain: [f32; 3] = std::array::from_fn(|k| missing[k] / sigma(&noise_hp, &interior, k).max(1e-6));
+    for (i, &s) in selected.iter().enumerate() {
+        if s {
+            let (x, y) = (ox + i % ww, oy + i / ww);
+            let p = fill.get(x, y);
+            let n = noise.data[i];
+            fill.set(x, y, std::array::from_fn(|k| (p[k] + gain[k] * n[k]).clamp(0.0, 1.0)));
+        }
+    }
 }
 
 /// Size for a reference image: at most 4 MP and 4096 px, aligned to 32.
@@ -537,6 +659,107 @@ mod poisson_tests {
             let differing = old.as_raw().iter().zip(new.as_raw()).filter(|(a, b)| a != b).count();
             eprintln!("poisson {w}x{h}: adapter vs the previous blend max {diff} level(s), {differing} of {} samples differ", old.as_raw().len());
         }
+    }
+
+    /// Mean and max absolute error against `truth` over the selected pixels, in 8-bit levels.
+    fn error_inside(out: &RgbFrame, truth: &RgbFrame, mask: &GrayImage) -> (f32, f32) {
+        let (mut sum, mut max, mut n) = (0f32, 0f32, 0usize);
+        for (x, y, m) in mask.enumerate_pixels() {
+            if m[0] > 0 {
+                let (o, t) = (out.get(x as usize, y as usize), truth.get(x as usize, y as usize));
+                for k in 0..3 {
+                    let e = (o[k] - t[k]).abs() * 255.0;
+                    sum += e;
+                    max = max.max(e);
+                    n += 1;
+                }
+            }
+        }
+        (sum / n as f32, max)
+    }
+
+    fn textured(w: usize, h: usize) -> RgbFrame {
+        RgbFrame::from_fn(w, h, |x, y| {
+            let t = 0.04 * ((x as f32 * 0.37).sin() * (y as f32 * 0.23).cos());
+            [0.35 + t + 0.1 * y as f32 / h as f32, 0.45 - t, 0.30 + 0.5 * t]
+        })
+    }
+
+    #[test]
+    fn poisson_corrects_the_middle_of_a_boxy_fill() {
+        let (w, h) = (320usize, 200usize);
+        let truth = textured(w, h);
+        // Klein's colour drift: a smooth (linear, so harmonic) offset the blend must cancel exactly.
+        let generated = RgbFrame::from_fn(w, h, |x, y| truth.get(x, y).map(|v| v + 0.06 + 0.0002 * x as f32 - 0.0001 * y as f32));
+        let mask = GrayImage::from_fn(w as u32, h as u32, |x, y| Luma([if (40..280).contains(&x) && (40..160).contains(&y) { 255 } else { 0 }]));
+        let (mean, max) = error_inside(&poisson_blend_frame(&truth, &generated, &mask), &truth, &mask);
+        assert!(mean < 0.3 && max < 1.0, "rectangle fill keeps drift: mean {mean:.2}, max {max:.2} levels");
+    }
+
+    #[test]
+    fn poisson_ignores_the_object_where_the_selection_meets_the_document_edge() {
+        let (w, h) = (200usize, 160usize);
+        let background = textured(w, h);
+        let original = RgbFrame::from_fn(w, h, |x, y| if x < 60 && (50..110).contains(&y) { [0.8, 0.1, 0.1] } else { background.get(x, y) });
+        let generated = background.map(|p| p.map(|v| v + 0.05));
+        let mask = GrayImage::from_fn(w as u32, h as u32, |x, y| Luma([if x < 70 && (44..116).contains(&y) { 255 } else { 0 }]));
+        let (mean, max) = error_inside(&poisson_blend_frame(&original, &generated, &mask), &background, &mask);
+        assert!(mean < 0.3 && max < 1.5, "edge selection pulls the object in: mean {mean:.2}, max {max:.2} levels");
+    }
+
+    #[test]
+    fn poisson_dark_speck_on_the_boundary_does_not_tint_the_fill() {
+        let (w, h) = (160usize, 120usize);
+        let background = textured(w, h);
+        // A two-pixel dark speck (a leaf, a stone) right against the selection's left edge.
+        let original = RgbFrame::from_fn(w, h, |x, y| if (38..40).contains(&x) && y == 60 { [0.05; 3] } else { background.get(x, y) });
+        let generated = background.map(|p| p.map(|v| v + 0.04));
+        let mask = GrayImage::from_fn(w as u32, h as u32, |x, y| Luma([if (40..120).contains(&x) && (30..90).contains(&y) { 255 } else { 0 }]));
+        let (mean, max) = error_inside(&poisson_blend_frame(&original, &generated, &mask), &background, &mask);
+        assert!(mean < 0.3 && max < 2.0, "speck tints the fill: mean {mean:.2}, max {max:.2} levels");
+    }
+
+    #[test]
+    fn poisson_selection_covering_the_whole_frame_keeps_the_fill() {
+        // Small enough that the solver runs no coarse level.
+        let (w, h) = (30usize, 24usize);
+        let background = textured(w, h);
+        let original = RgbFrame::from_fn(w, h, |x, y| if (6..24).contains(&x) && (4..20).contains(&y) { [0.8, 0.1, 0.1] } else { background.get(x, y) });
+        let mask = GrayImage::from_pixel(w as u32, h as u32, Luma([255]));
+        // No known boundary: nothing to correct towards, so the fill must come through unchanged.
+        let (mean, max) = error_inside(&poisson_blend_frame(&original, &background, &mask), &background, &mask);
+        assert!(mean < 0.3 && max < 1.0, "the object comes back: mean {mean:.2}, max {max:.2} levels");
+    }
+
+    #[test]
+    fn grain_restores_the_high_frequencies_of_an_upscaled_fill() {
+        use rand::{Rng, SeedableRng};
+        let (w, h) = (260usize, 220usize);
+        let mut rng = rand::rngs::StdRng::seed_from_u64(5);
+        // Native grain: Gaussian noise with σ = 0.02 per channel, as a sensor gives.
+        let mut truth = textured(w, h);
+        let mut gauss = || (-2.0 * (1.0 - rng.random::<f32>()).ln()).sqrt() * (std::f32::consts::TAU * rng.random::<f32>()).cos();
+        truth.data.iter_mut().for_each(|p| *p = p.map(|v| v + 0.02 * gauss()));
+        let mask = GrayImage::from_fn(w as u32, h as u32, |x, y| Luma([if (60..200).contains(&x) && (60..160).contains(&y) { 255 } else { 0 }]));
+        // A fill generated at 0.4x and upscaled: right colours, no grain.
+        let soft = truth.resize(104, 88, li_raster::Filter::Lanczos3).resize(w, h, li_raster::Filter::Lanczos3);
+        let fill = RgbFrame::from_fn(w, h, |x, y| if mask.get_pixel(x as u32, y as u32)[0] > 0 { soft.get(x, y) } else { truth.get(x, y) });
+        let energy = |f: &RgbFrame, k: usize| {
+            let hp = f.zip_map(&f.gaussian(1.0), |a, b| [a[0] - b[0], a[1] - b[1], a[2] - b[2]]);
+            let v: Vec<f32> = (70..190).flat_map(|x| (70..150).map(move |y| (x, y))).map(|(x, y)| hp.get(x, y)[k]).collect();
+            (v.iter().map(|e| e * e).sum::<f32>() / v.len() as f32).sqrt()
+        };
+        let mut restored = fill.clone();
+        restore_grain(&mut restored, &mask, 11);
+        for k in 0..3 {
+            let (want, before, after) = (energy(&truth, k), energy(&fill, k), energy(&restored, k));
+            assert!(before < 0.5 * want, "test setup: the upscaled fill should be soft ({before} vs {want})");
+            assert!((after / want - 1.0).abs() < 0.15, "channel {k}: high-frequency energy {after:.4}, native {want:.4}");
+        }
+        let mut again = fill.clone();
+        restore_grain(&mut again, &mask, 11);
+        assert_eq!(again.data, restored.data, "grain is deterministic from the seed");
+        assert_eq!(restored.get(10, 10), fill.get(10, 10), "outside the selection is untouched");
     }
 
     #[test]

@@ -406,7 +406,8 @@ impl Ai {
             let in_crop = Rect { x0: region.x0 - b.x0, y0: region.y0 - b.y0, x1: region.x1 - b.x0, y1: region.y1 - b.y0 };
             // The wire is 8-bit PNG; everything around it stays float.
             let highlighted = imaging::klein_highlight(&crop.to_rgb8(), in_crop);
-            let built = workflows::klein_remove(&a.files, highlighted.width(), highlighted.height(), seed.wrapping_add(i as u64));
+            let region_seed = seed.wrapping_add(i as u64);
+            let built = workflows::klein_remove(&a.files, highlighted.width(), highlighted.height(), region_seed);
             let png = imaging::encode_png(&highlighted)?;
             let bytes = self.run(built.graph, &[(built.image_nodes[0].clone(), png)], ctl)?;
             let out = imaging::decode_frame(&bytes)?.rgb();
@@ -416,7 +417,11 @@ impl Ai {
             let mut generated = out.resize(bw, bh, li_raster::Filter::Lanczos3);
             generated.clamp01();
             let crop_mask = imageops::crop_imm(&region_mask, b.x0, b.y0, b.width(), b.height()).to_image();
-            let blended = imaging::poisson_blend_frame(&crop, &generated, &crop_mask);
+            let mut blended = imaging::poisson_blend_frame(&crop, &generated, &crop_mask);
+            // Generated well below native resolution, the fill is smoother than the photo's grain.
+            if bw.max(bh) > 2048 || (highlighted.width() as f64 / bw as f64) < 0.9 {
+                imaging::restore_grain(&mut blended, &crop_mask, region_seed);
+            }
             for (x, y, m) in crop_mask.enumerate_pixels() {
                 if m[0] > 0 {
                     current.set(bx + x as usize, by + y as usize, blended.get(x as usize, y as usize));
