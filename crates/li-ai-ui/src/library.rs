@@ -287,6 +287,7 @@ impl Library {
         let settings = self.settings.clone();
         let t = Tokens::get(&ctx);
         egui::Frame::new().fill(t.chrome).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 if widgets::secondary_button(ui, tl!("Editor"), 0.0).on_hover_text(tl!("Back to the editor (Esc)")).clicked() {
                     self.open = false;
@@ -337,7 +338,8 @@ impl Library {
         let footer = 30.0;
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            let side = 210.0;
+            // Wide enough for its longest checkbox, which does not wrap.
+            let side = 240.0;
             let right = 300.0;
             let h = full.y - footer;
             ui.allocate_ui_with_layout(vec2(side, h), egui::Layout::top_down(egui::Align::LEFT), |ui| {

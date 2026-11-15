@@ -23,6 +23,7 @@ use crate::{firstrun, status};
 use view::Compare;
 
 const INSPECTOR_WIDTH: f32 = 280.0;
+const OPTIONS_HEIGHT: f32 = 44.0;
 const RAIL_WIDTH: f32 = 48.0;
 const RAIL_BUTTON: f32 = 34.0;
 const RAIL_ICON: f32 = 18.0;
@@ -104,14 +105,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     shell.workspace_picked = true;
                 }
             }
+            let Some(doc) = state.doc() else { return };
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let doc = state.doc();
-                ui.add_enabled_ui(doc.is_some(), |ui| {
-                    if widgets::primary_button(ui, tl!("Save a copy"), 0.0).clicked() {
-                        action = Some(Action::Save(SaveMode::Copy));
-                    }
-                });
-                ui.add_enabled_ui(doc.is_some_and(|d| d.path.is_some()), |ui| {
+                if widgets::primary_button(ui, tl!("Save a copy"), 0.0).clicked() {
+                    action = Some(Action::Save(SaveMode::Copy));
+                }
+                ui.add_enabled_ui(doc.path.is_some(), |ui| {
                     ui.label(RichText::new(tl!("(original to Trash)")).color(t.text_faint));
                     if widgets::secondary_button(ui, tl!("Save over original"), 0.0).clicked() {
                         action = Some(Action::Save(SaveMode::Overwrite));
@@ -131,7 +130,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         return;
     }
     let job = jobs.get_mut(state.job);
-    egui::Panel::top("options").show(ui, |ui| ui.horizontal(|ui| job.options_bar(ui, state)));
+    // One height for every job, so the canvas stays put when the workspace changes.
+    egui::Panel::top("options").exact_size(OPTIONS_HEIGHT).show(ui, |ui| ui.horizontal_centered(|ui| job.options_bar(ui, state)));
     egui::Panel::bottom("status").show(ui, |ui| {
         // Both fill from the right edge: zoom outermost, the status bar's readings after it.
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

@@ -79,7 +79,7 @@ impl Job for Upscale {
             self.model = None;
         }
         ui.separator();
-        let labels = FACTORS.map(|factor| format!("{factor}\u{d7}"));
+        let labels = FACTORS.map(|factor| format!("{factor}x"));
         let factors = [(labels[0].as_str(), ""), (labels[1].as_str(), "")];
         if let Some(i) = segmented_bar(ui, &factors, FACTORS.iter().position(|&f| f == self.factor).unwrap_or(0))
             && self.factor != FACTORS[i]
@@ -91,11 +91,12 @@ impl Job for Upscale {
         li_ai_ui::library::licence_chip(ui, &self.model().1);
         let blocked = self.blocked(state);
         let enabled = state.doc().is_some() && blocked.is_none();
-        let button = ui.add_enabled_ui(enabled, |ui| primary_button(ui, tl!("Upscale"), 0.0)).inner;
-        let button = disabled_reason_tooltip(button, blocked.as_deref().unwrap_or(tl!("Open an image first.")));
-        if button.clicked() {
-            state.run_requested = true;
-        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let button = ui.add_enabled_ui(enabled, |ui| primary_button(ui, tl!("Upscale"), 0.0)).inner;
+            if disabled_reason_tooltip(button, blocked.as_deref().unwrap_or(tl!("Open an image first."))).clicked() {
+                state.run_requested = true;
+            }
+        });
     }
 
     fn inspector(&mut self, ui: &mut egui::Ui, state: &mut AppState) {
@@ -110,6 +111,10 @@ impl Job for Upscale {
             Ok(plan) => {
                 ui.label(egui::RichText::new(li_i18n::fmt(tl!("Result: {size}"), &[("size", &size(plan.width, plan.height))])).color(t.text_dim));
                 ui.label(egui::RichText::new(tl!("Opens as a new image.")).color(t.text_faint));
+                if open.doc.base().sample_type() == photocraft_codecs::SampleType::U16 {
+                    let note = tl!("A 16-bit image comes back 16-bit, but the models work in 8-bit steps, so smooth skies can band.");
+                    ui.add(egui::Label::new(egui::RichText::new(note).color(t.text_faint)).wrap());
+                }
             }
             Err(why) => {
                 ui.label(egui::RichText::new(why.to_string()).color(t.warning));
@@ -130,7 +135,7 @@ impl Job for Upscale {
         let source = open.doc.flatten();
         let name = result_name(&open.name, self.factor);
         let from = open.source().map(Path::to_owned);
-        let label = format!("{} {}\u{d7}", tl!("Upscale"), self.factor);
+        let label = format!("{} {}x", tl!("Upscale"), self.factor);
         let (method, models_dir, ai) = (self.method, AiSettings::cached_model_dir(), li_ai::service());
         Ok(Running::spawn(ctx, label, move |ctl| {
             let image = upscale(&ai, &source, method, &choice, &plan, &models_dir, ctl)?;
@@ -160,7 +165,7 @@ fn plan(method: Method, factor: u32, (width, height): (u32, u32)) -> anyhow::Res
     if method == Method::Generative && out_w.max(out_h) > GENERATIVE_MAX_SIDE {
         anyhow::bail!(li_i18n::fmt(
             tl!("Generative makes up to {max} pixels per side; this result would be {size}. Choose Faithful or Rescue, or a smaller scale."),
-            &[("max", &GENERATIVE_MAX_SIDE.to_string()), ("size", &format!("{out_w} \u{d7} {out_h}"))]
+            &[("max", &GENERATIVE_MAX_SIDE.to_string()), ("size", &format!("{out_w} x {out_h}"))]
         ));
     }
     li_ai::enhance::native_scale((width, height), (out_w, out_h))?;
@@ -193,7 +198,7 @@ fn verdict(choice: &Choice) -> ClientUse {
 
 fn size(width: u32, height: u32) -> String {
     let megapixels = f64::from(width) * f64::from(height) / 1e6;
-    format!("{width} \u{d7} {height} ({megapixels:.1} MP)")
+    format!("{width} x {height} ({megapixels:.1} MP)")
 }
 
 /// "patio.tif" upscaled 2x is "patio-upscaled-2x.tif", so a saved copy keeps the format.

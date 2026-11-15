@@ -139,6 +139,9 @@ impl Job for Cutout {
             if disabled_reason_tooltip(button, blocked.as_deref().unwrap_or_default()).clicked() {
                 state.run_requested = true;
             }
+            if let Some(reason) = &blocked {
+                ui.label(egui::RichText::new(reason).color(Tokens::get(ui.ctx()).text_faint));
+            }
             licence(ui, self.tier.spec());
         });
     }

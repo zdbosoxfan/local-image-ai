@@ -213,7 +213,7 @@ fn sheet(ctx: &egui::Context, save: SaveMode) {
 }
 
 /// The sheet's columns: keys, the action with its note under it, and where the key comes from.
-const KEY_COLUMN: f32 = 136.0;
+const KEY_COLUMN: f32 = 124.0;
 const FROM_COLUMN: f32 = 96.0;
 const COLUMN_GAP: f32 = 8.0;
 /// A key cap's height, which the action line lines up with.

@@ -185,7 +185,8 @@ impl View {
             if !pan_mode {
                 tool.pointer(&response, camera, &mut open.doc);
             }
-            tool.overlay(ui.painter(), camera, &open.doc);
+            // Clipped to the canvas, so the brush ring hides over the compare control and panels.
+            tool.overlay(&ui.painter_at(rect), camera, &open.doc);
         }
         if compare == Compare::Split {
             self.split_divider(ui, rect);

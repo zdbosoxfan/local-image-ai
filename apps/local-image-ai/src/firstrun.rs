@@ -347,7 +347,9 @@ fn machine(ui: &mut egui::Ui, settings: &Settings) {
     row(ui, tl!("System memory"), &ram, "");
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(tl!("Model folder")).color(t.text_faint));
-        ui.label(RichText::new(settings.ai.model_dir().display().to_string()).color(t.text));
+        let dir = settings.ai.model_dir();
+        let shown = dirs::home_dir().and_then(|home| dir.strip_prefix(home).ok().map(|rest| format!("~/{}", rest.display())));
+        ui.label(RichText::new(shown.unwrap_or_else(|| dir.display().to_string())).color(t.text));
         if widgets::secondary_button(ui, tl!("Change"), 0.0).clicked() {
             settings::open(ui.ctx());
         }

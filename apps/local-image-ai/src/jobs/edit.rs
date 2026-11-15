@@ -59,9 +59,11 @@ impl Job for Edit {
             li_ai_ui::library::licence_chip(ui, &client_use(model));
         }
         let idle = state.running.is_none();
-        if ui.add_enabled_ui(idle, |ui| widgets::primary_button(ui, li_i18n::tl!("Apply edit"), 0.0)).inner.clicked() {
-            state.run_requested = true;
-        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.add_enabled_ui(idle, |ui| widgets::primary_button(ui, li_i18n::tl!("Apply edit"), 0.0)).inner.clicked() {
+                state.run_requested = true;
+            }
+        });
     }
 
     fn inspector(&mut self, ui: &mut egui::Ui, state: &mut AppState) {

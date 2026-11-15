@@ -102,9 +102,12 @@ impl Layers {
                 });
             });
         });
-        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            ui.label(RichText::new(tl!("Original pixels kept outside the mask")).small().color(t.text_faint));
-        });
+        // Only a masked result keeps the original around it; a whole-image cutout has no mask.
+        if doc.layers().iter().any(|l| l.kind != li_ai_doc::JobKind::Cutout) {
+            ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                ui.label(RichText::new(tl!("Original pixels kept outside the mask")).small().color(t.text_faint));
+            });
+        }
 
         match change {
             None => {}
