@@ -120,10 +120,11 @@ impl AppState {
                 if let Some(open) = self.docs.iter_mut().find(|d| d.key == doc) {
                     // A removal's selection stays painted while it runs and after it fails, and
                     // goes when its result lands, unless the user changed it meanwhile.
-                    if matches!(job.kind(), li_ai_doc::JobKind::Remove | li_ai_doc::JobKind::QuickHeal) {
+                    let selection = matches!(job.kind(), li_ai_doc::JobKind::Remove | li_ai_doc::JobKind::QuickHeal).then(|| job.clone());
+                    open.doc.attach_result(job, patch, recipe)?;
+                    if let Some(job) = selection {
                         open.doc.clear_job_selection(&job);
                     }
-                    open.doc.attach_result(job, patch, recipe)?;
                 }
             }
             Outcome::Image { name, image, from } => {
@@ -302,6 +303,20 @@ mod tests {
         assert_eq!(state.docs[0].doc.layers().len(), 1);
         assert!(state.docs[1].doc.layers().is_empty());
         assert_eq!(state.active, 1, "a result does not switch documents");
+    }
+
+    #[test]
+    fn a_removal_whose_patch_cannot_attach_keeps_its_selection() {
+        let mut state = AppState::new(Settings::default());
+        state.add_doc("photo.tif".into(), None, rgb(8, 8)).unwrap();
+        let open = state.doc_mut().unwrap();
+        open.doc.paint_mask(2, 2, li_ai_doc::Mask { width: 2, height: 2, data: vec![255; 4] }).unwrap();
+        let (doc, job) = (open.key, open.doc.start_job(li_ai_doc::JobKind::Remove).unwrap());
+        let patch = Image::from_u8(3, 3, ChannelLayout::Rgba, vec![200; 36]).unwrap();
+        assert!(state.apply(Outcome::Patch { doc, job, patch, recipe: Value::Null }).is_err());
+        let open = state.doc().unwrap();
+        assert!(open.doc.layers().is_empty());
+        assert!(open.doc.working_mask().data.iter().any(|&v| v != 0), "the selection stays to run again");
     }
 
     #[test]
