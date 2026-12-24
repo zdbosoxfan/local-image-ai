@@ -31,6 +31,7 @@ impl ModelId {
     pub const Klein9B: ModelId = ModelId("flux2-klein-9b");
     pub const Ernie: ModelId = ModelId("ernie-image");
     pub const SeedVr2: ModelId = ModelId("seedvr2");
+    pub const Qwen: ModelId = ModelId("qwen");
     /// FLUX.2 Klein base 4B + fal's object-removal LoRA (AI Remove).
     pub const KleinRemove: ModelId = ModelId("klein-remove");
 
@@ -409,7 +410,7 @@ pub fn set_templates(templates: BTreeMap<String, TemplateModel>) -> bool {
 }
 
 /// The starting denoise for refining with `model`: 1.0 for native reference/edit conditioning
-/// (FLUX.2, Qwen Edit), a partial 0.35 for ordinary img2img families.
+/// (FLUX.2, Qwen Edit, Qwen Image 2.1), a partial 0.35 for ordinary img2img families.
 pub fn refine_default_denoise(model: ModelId) -> f32 {
     if let Some(d) = crate::refine::model_defaults(model) {
         return d.denoise;
@@ -503,6 +504,20 @@ pub fn default_variant(model: ModelId) -> &'static str {
     presets_for(model).next().map(|p| p.variant.as_str()).unwrap_or("bf16")
 }
 
+/// The first of `model`'s presets that can run on the connected ComfyUI, or why its default one
+/// cannot.
+pub fn ready_preset(model: ModelId, info: &ObjectInfo) -> anyhow::Result<(&'static Preset, Availability)> {
+    let mut reason = None;
+    for preset in presets_for(model) {
+        let a = availability(preset, info);
+        if a.available {
+            return Ok((preset, a));
+        }
+        reason.get_or_insert(a.reason);
+    }
+    anyhow::bail!(reason.unwrap_or_else(|| format!("The model {} is not installed or known.", model.key())))
+}
+
 /// How an image guides refinement for this model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RefineMethod {
@@ -554,6 +569,7 @@ pub fn availability(preset: &Preset, info: &ObjectInfo) -> Availability {
             return Availability { reason: format!("Update ComfyUI: {class} does not offer “{value}”."), ..Default::default() };
         }
     }
+    let components = built.map(|m| crate::inventory::resolve_components(&m.resolved, info)).unwrap_or_default();
     let mut files = BTreeMap::new();
     let mut missing = Vec::new();
     for f in &preset.files {
@@ -561,7 +577,8 @@ pub fn availability(preset: &Preset, info: &ObjectInfo) -> Availability {
             Some(f.name.clone())
         } else {
             let (class, input) = f.role.loader();
-            info.find_file(class, input, &f.name)
+            // A text encoder or VAE in another precision serves as well as the pinned one.
+            info.find_file(class, input, &f.name).or_else(|| components.iter().find(|(role, _)| *role == f.role).map(|(_, name)| name.clone()))
         };
         match found {
             Some(found) => {
@@ -572,7 +589,7 @@ pub fn availability(preset: &Preset, info: &ObjectInfo) -> Availability {
     }
     // Installed models: text encoders and VAE the family needs, found by its component rules.
     if let Some(m) = built {
-        for (role, name) in crate::inventory::resolve_components(&m.resolved, info) {
+        for (role, name) in components {
             files.entry(role).or_insert(name);
         }
         for c in &m.resolved.components {
@@ -639,8 +656,8 @@ pub const VRAM_GUIDE: &[(&str, u32)] = &[
     ("SD 1.5", 4),
     ("SDXL, Pony", 8),
     ("FLUX.2 Klein 4B and AI Remove", 16),
-    ("Qwen Image (FP8), Klein 9B, ERNIE-Image, HiDream (FP8)", 24),
-    ("FLUX.2 dev and SeedVR2 4K enhancement", 32),
+    ("Qwen Image 2.1 (INT8), Qwen Image (FP8), Klein 9B, ERNIE-Image, HiDream (FP8)", 24),
+    ("Qwen Image 2.1 (BF16), FLUX.2 dev and SeedVR2 4K enhancement", 32),
 ];
 
 #[cfg(test)]

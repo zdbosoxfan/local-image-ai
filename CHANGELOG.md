@@ -8,22 +8,20 @@ All notable changes to Local Image are recorded here. The format follows
 
 ### Removed
 
-- Qwen Image 2.1 and its Turbo version are no longer offered or downloaded: their licence does not
-  allow client use of the pictures they make. Saved settings that named it fall back to FLUX.2
-  Klein 4B, and an installed Qwen Image 2.1 file is no longer recognised as a known model. A file
-  you install yourself may still run through a matching ComfyUI workflow template.
+- Qwen Image 2.1 Turbo is no longer offered or downloaded. An installed file runs through its
+  ComfyUI workflow template.
 
 - The Qwen engines for AI Remove are gone. AI Remove offers Automatic, on-device LaMa and FLUX.2
   Klein; a saved Qwen choice now runs as Automatic.
 
-- Remove Background (AI) and Select › Subject (AI) no longer use Qwen Image 2.1. Remove Background
-  uses the on-device Fast and Better Quality models (see Changed) everywhere (Layer › Layer Mask › Remove
-  Background (AI) now runs them too), and Select › Subject (AI) is gone: use Select › Subject. The
-  "Keep…" hint field went with the Qwen engine.
+- In Local Image, Remove Background (AI) and Select › Subject (AI) no longer use Qwen Image 2.1.
+  Remove Background uses the on-device Fast and Better Quality models (see Changed) everywhere
+  (Layer › Layer Mask › Remove Background (AI) now runs them too), and Select › Subject (AI) is
+  gone: use Select › Subject. The "Keep…" hint field went with the Qwen engine.
 
 - Transparent generation is gone: the Generate panel no longer offers "Transparent background"
-  and the "Alpha" tag no longer appears, because no remaining model makes real transparency.
-  Regenerating an older transparent result now makes an opaque picture.
+  and the "Alpha" tag no longer appears. Regenerating an older transparent result now makes an
+  opaque picture.
 
 - FLUX.1 is no longer supported: dev, schnell, Kontext, Fill, Redux and the Canny/Depth control
   models. Their licences do not allow client use of the pictures they make. Installed FLUX.1 files
@@ -56,6 +54,11 @@ All notable changes to Local Image are recorded here. The format follows
   licensed. BRIA RMBG-1.4, whose licence is non-commercial, is removed and its file is no longer
   used, so a new download is needed. Select › Subject and Remove Background use whichever of the
   two is installed.
+
+- Qwen Image 2.1 runs 25 steps instead of 40, like ComfyUI's own workflow, and its INT8 and BF16
+  files work in any mix. Its own licence covers non-commercial use only; the publisher has said
+  publicly that outputs are not covered by it. The licence is shown before a download: check it for
+  your own use.
 
 - Generative Fill and Generate Background now run on FLUX.2 Klein 4B instead of Qwen Image 2.1.
   Their old "engine" setting is ignored.
