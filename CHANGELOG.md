@@ -11,6 +11,10 @@ All notable changes to Local Image are recorded here. The format follows
 - Local Image AI: Edit uses Qwen Image 2.1 until you pick another model, with up to nine reference
   images beside the photo.
 
+- Local Image AI: Cutout can find the subject with Qwen Image 2.1 on ComfyUI. It is the default
+  while ComfyUI is connected and has the model's files; otherwise Fast is. The photo's own pixels
+  are kept, and only the outline comes from the model.
+
 ### Removed
 
 - Qwen Image 2.1 Turbo is no longer offered or downloaded. An installed file runs through its

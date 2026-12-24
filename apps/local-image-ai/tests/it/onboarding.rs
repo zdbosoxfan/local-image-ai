@@ -350,3 +350,30 @@ fn the_start_page_follows_the_cutout_tier_picked_while_it_is_open() {
     });
     std::fs::remove_dir_all(models).unwrap();
 }
+
+#[test]
+fn the_start_page_takes_qwen_image_21_in_mixed_precisions_and_shows_its_licence_before_a_download() {
+    let models = scratch_file("qwen").parent().unwrap().to_owned();
+    let (store, _) = local_image_store(json!({ "model_directory": models.display().to_string() }));
+    let _service = crate::status::Service::point_at(&crate::status::free_address());
+    with_store_backend(store, || {
+        let mut h = app();
+        h.state_mut().state.job = JobKind::Edit;
+        h.run_steps(2);
+        assert_eq!(h.query_all_by_label("Not downloaded").count(), 3);
+        h.get_by_label("Qwen Research License");
+        h.get_by_label_contains("non-commercial use only");
+
+        for name in ["diffusion_models/qwen_image_2.1_bf16", "text_encoders/qwen3vl_8b_int8_convrot", "vae/qwen_image_2.1_vae_bf16"] {
+            let path = models.join(format!("{name}.safetensors"));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"synthetic").unwrap();
+        }
+        let mut h = app();
+        h.state_mut().state.job = JobKind::Edit;
+        h.run_steps(2);
+        assert_eq!(h.query_all_by_label("Not downloaded").count(), 0, "either precision of the text encoder serves");
+        assert_eq!(h.query_all_by_label("Present").count(), 3);
+    });
+    std::fs::remove_dir_all(models).unwrap();
+}

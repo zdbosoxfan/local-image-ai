@@ -249,6 +249,7 @@ impl eframe::App for App {
                 self.state.last = Some(Finished { label: li_i18n::tl!("Autosave").to_owned(), elapsed: Duration::ZERO, error: Some(error) });
             }
         }
+        self.jobs.cutout.follow(&self.state.status);
         shortcuts::handle(&ctx, self);
         shell::show(ui, self);
         crate::settings::show(&ctx, &mut self.state.settings);

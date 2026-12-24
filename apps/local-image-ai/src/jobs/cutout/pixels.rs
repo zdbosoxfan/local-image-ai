@@ -1,6 +1,6 @@
 //! The pixels of a cutout: the subject model's matte, refined and decontaminated the way Local
-//! Image's Remove Background does it, then turned into the chosen output. Everything runs on the
-//! CPU.
+//! Image's Remove Background does it, then turned into the chosen output. Everything but Qwen Image
+//! 2.1 itself runs on the CPU.
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -17,7 +17,11 @@ use super::{Cutout, Output, Tier};
 pub(super) fn matte(base: &Image, tier: Tier, models: &Path, control: &JobControl) -> anyhow::Result<Vec<u8>> {
     let (width, height) = base.dimensions();
     let rgba = image::RgbaImage::from_raw(width, height, base.to_rgba8()).context("the image is too large for the subject model")?;
-    Ok(li_ai::ops::cpu_cutout(&rgba, tier == Tier::Better, models, control)?.into_raw())
+    let matte = match tier {
+        Tier::Qwen => li_ai::service().cutout(&rgba, li_ai::ops::new_seed(), control)?,
+        Tier::Fast | Tier::Better => li_ai::ops::cpu_cutout(&rgba, tier == Tier::Better, models, control)?,
+    };
+    Ok(matte.into_raw())
 }
 
 /// Turns `matte` into `settings.output`, at the base's bit depth. A colour or blur background is

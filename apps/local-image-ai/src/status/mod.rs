@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use egui::text::LayoutJob;
 use egui::{Align, Align2, Color32, Layout, TextFormat, vec2};
+use li_ai::family::FileSpec;
 use li_i18n::tl;
 use li_ui_kit::theme::Tokens;
 use li_ui_kit::widgets::{disabled_reason_tooltip, primary_button, secondary_button};
@@ -62,6 +63,15 @@ struct Watched {
 impl Status {
     pub fn engine(&self) -> Engine {
         self.engine
+    }
+
+    /// The installed files Qwen Image 2.1 runs with on the connected ComfyUI, or why it cannot run.
+    pub fn qwen(&self) -> Result<&[FileSpec], &str> {
+        let Some(probe) = &self.probe else { return Err(tl!("Checking ComfyUI")) };
+        if !probe.answered {
+            return Err(tl!("Qwen Image 2.1 runs on ComfyUI, which does not answer. Start it, or pick another model."));
+        }
+        probe.qwen.as_ref().map_or(Err(tl!("Checking ComfyUI")), |qwen| qwen.as_deref().map_err(String::as_str))
     }
 
     fn apply(&mut self, probe: Probe, running: bool) {
