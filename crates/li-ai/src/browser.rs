@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::comfy::ObjectInfo;
-use crate::family::{Family, Loader, Registry, Role};
+use crate::family::{Family, FileSpec, Loader, Registry, Role};
 
 pub mod hf;
 
@@ -935,6 +935,19 @@ pub struct PlannedFile {
     pub url: String,
     pub bytes: u64,
     pub sha256: String,
+}
+
+impl PlannedFile {
+    /// The file as the licence records match it: a text encoder or VAE has its own licence, not the
+    /// one of a model that uses it.
+    pub fn spec(&self) -> FileSpec {
+        let role = match self.folder.as_str() {
+            "text_encoders" | "clip" => Role::Clip,
+            "vae" => Role::Vae,
+            _ => Role::default(),
+        };
+        FileSpec { role, name: self.name.clone(), sha256: self.sha256.clone(), bytes: self.bytes, ..Default::default() }
+    }
 }
 
 /// What installing a card does.
