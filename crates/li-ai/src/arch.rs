@@ -463,8 +463,7 @@ fn classify_weights(h: &Header, file_name: &str) -> Detected {
         };
         return Detected::new(kind, Some(&refined(fam, file_name)), format!("FLUX.2 modulation {width}")).with_variant(variant);
     }
-    // Qwen Image 2.1 (its own text norm and modulation) is not supported; claim it so no other
-    // family's rules mislabel it.
+    // Qwen Image 2.1 (its own text norm and modulation).
     if h.any_contains("txt_in.text_norm.weight") && h.any_contains("modulation.1.weight") {
         return Detected::new(kind, Some("qwen-image-21"), "txt_in.text_norm + modulation (Qwen Image 2.1)");
     }
