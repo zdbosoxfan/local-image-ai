@@ -99,6 +99,13 @@ pub struct Download {
     pub verdict: li_ai::licence::ClientUse,
 }
 
+/// The planned files as the licence records match them.
+fn specs(files: &[li_ai::browser::PlannedFile]) -> Vec<li_ai::family::FileSpec> {
+    let spec =
+        |f: &li_ai::browser::PlannedFile| li_ai::family::FileSpec { name: f.name.clone(), sha256: f.sha256.clone(), bytes: f.bytes, ..Default::default() };
+    files.iter().map(spec).collect()
+}
+
 /// The installs that are running, paused or failed, by title.
 pub fn downloads() -> Vec<Download> {
     with(|s| {
@@ -120,14 +127,7 @@ pub fn downloads() -> Vec<Download> {
                     (true, false, Some(e)) => DownloadState::Failed(e.clone()),
                     (true, false, None) => return None,
                 };
-                let files = again.plan.files.iter().map(|f| li_ai::family::FileSpec {
-                    name: f.name.clone(),
-                    sha256: f.sha256.clone(),
-                    bytes: f.bytes,
-                    ..Default::default()
-                });
-                let verdict =
-                    files.map(|f| li_ai::licence::client_use(&f, None)).max_by_key(|v| v.strictness()).unwrap_or(li_ai::licence::ClientUse::Unreviewed);
+                let verdict = li_ai::licence::strictest(specs(&again.plan.files).iter().map(|f| li_ai::licence::client_use(f, None)));
                 Some(Download { id: id.clone(), title: again.item.title.clone(), done: run.done, total: run.total, state, verdict })
             })
             .collect();
@@ -455,6 +455,7 @@ pub(super) fn confirm_window(ctx: &egui::Context, t: &Tokens) {
                     if item.commercial == Some(false) {
                         ui.label(RichText::new(tl!("The author doesn't allow commercial use.")).color(t.warning));
                     }
+                    crate::library::licence_notes(ui, &specs(&p.files));
                     if p.gated {
                         ui.label(
                             RichText::new(tl!(

@@ -504,6 +504,16 @@ pub fn default_variant(model: ModelId) -> &'static str {
     presets_for(model).next().map(|p| p.variant.as_str()).unwrap_or("bf16")
 }
 
+/// The first of `file` and what can take its place that passes `found`: a text encoder or VAE of
+/// `model` works at any precision its presets come in.
+pub fn usable(model: ModelId, file: &FileSpec, mut found: impl FnMut(&FileSpec) -> bool) -> Option<FileSpec> {
+    if found(file) {
+        return Some(file.clone());
+    }
+    let component = !matches!(file.role, Role::Unet | Role::Checkpoint | Role::Lora | Role::Upscaler);
+    presets_for(model).flat_map(|p| &p.files).find(|f| component && f.role == file.role && found(f)).cloned()
+}
+
 /// The first of `model`'s presets that can run on the connected ComfyUI, or why its default one
 /// cannot.
 pub fn ready_preset(model: ModelId, info: &ObjectInfo) -> anyhow::Result<(&'static Preset, Availability)> {

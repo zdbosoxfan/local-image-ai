@@ -37,6 +37,20 @@ fn only_installed_models_of_the_shown_families_are_listed_with_their_jobs_and_li
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn qwen_image_21_is_listed_once_with_the_text_encoder_of_the_other_precision() {
+    let dir = folder().join("qwen");
+    install(&dir, ModelId::Qwen, "bf16");
+    let encoders = dir.join("text_encoders");
+    std::fs::rename(encoders.join("qwen3vl_8b_bf16.safetensors"), encoders.join("qwen3vl_8b_int8_convrot.safetensors")).unwrap();
+    let entries = scan(&dir, &dir);
+    let [qwen] = entries.as_slice() else { panic!("one entry, got {}", entries.len()) };
+    assert_eq!(qwen.key, ModelId::Qwen.key());
+    assert!(qwen.jobs.contains(&Job::Cutout) && qwen.jobs.contains(&Job::Edit));
+    assert!(matches!(&qwen.removal, Removal::Presets(ids) if ids.len() == 2), "deleting it takes the text encoder too");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn entry(title: &str, jobs: Vec<Job>, verdict: ClientUse) -> Entry {
     Entry {
         key: title.into(),
