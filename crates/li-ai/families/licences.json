@@ -123,6 +123,14 @@
         "qwen_image_edit_bf16.safetensors",
         "qwen_image_edit_fp8_e4m3fn.safetensors"
       ]
+    },
+    {
+      "licence": "qwen-research",
+      "source": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/tree/aacf31a6d48e707f352ecba714cee0680da3479b (read 2026-12-24)",
+      "names": [
+        "qwen_image_2.1_turbo_bf16.safetensors",
+        "qwen_image_2.1_turbo_int8_convrot.safetensors"
+      ]
     }
   ]
 }

@@ -99,6 +99,10 @@ fn qwen_image_21_is_owner_accepted_with_a_plain_caveat() {
         let caveat = licence.caveat.as_deref().unwrap();
         assert!(caveat.contains("non-commercial") && caveat.contains("Check it for your own use"), "{caveat}");
     }
+    // Turbo is not offered, but a ComfyUI template can still ask for its files.
+    for name in ["qwen_image_2.1_turbo_bf16.safetensors", "qwen_image_2.1_turbo_int8_convrot.safetensors"] {
+        assert_eq!(client_use(&named(Role::Unet, name), None), owner, "{name}");
+    }
     let lora = Identity { kind: FileKind::Lora, arch: Some("qwen-image-21".into()), ..Default::default() };
     assert_eq!(client_use(&named(Role::Lora, "someones_style.safetensors"), Some(&lora)), owner);
 }
