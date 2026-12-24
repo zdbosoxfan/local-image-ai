@@ -9,7 +9,7 @@ use li_ai::mock::MockComfy;
 use local_image_ai::App;
 use photocraft_codecs::{ChannelLayout, Image};
 
-use crate::status::Service;
+use crate::status::{Service, info_without};
 
 fn harness() -> Harness<'static, App> {
     Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(|cc| App::new(cc))
@@ -104,4 +104,37 @@ fn an_edit_without_a_selection_changes_the_whole_image() {
     for (x, y) in [(0, 0), (150, 100), (299, 199)] {
         assert!((0..3).any(|c| flat.get(x, y, c) != base.get(x, y, c)), "({x}, {y}) changes");
     }
+}
+
+#[test]
+fn edit_runs_qwen_image_21_with_the_precisions_that_are_installed_until_another_model_is_picked() {
+    let comfy = MockComfy::start().unwrap();
+    comfy.set_object_info(info_without(&["qwen_image_2.1_int8", "qwen3vl_8b_bf16"]));
+    let _service = Service::point_at(comfy.host());
+    let mut h = harness();
+    let base = Image::from_u16(300, 200, ChannelLayout::Rgb, &vec![0x8000; 300 * 200 * 3]).unwrap();
+    h.state_mut().state.add_doc("patio.tif".into(), None, base.clone()).unwrap();
+    h.state_mut().state.add_doc("sky.tif".into(), None, base).unwrap();
+    h.state_mut().state.active = 0;
+    h.state_mut().state.job = local_image_ai::jobs::JobKind::Edit;
+    h.run();
+    h.get_by_role_and_label(Role::CheckBox, "sky.tif").click();
+    apply(&mut h, "use the sky of the second photo");
+
+    let prompt = comfy.prompts().pop().unwrap();
+    let input = |class: &str| prompt.as_object().unwrap().values().find(|n| n["class_type"] == class).unwrap_or_else(|| panic!("no {class}"))["inputs"].clone();
+    assert_eq!(input("UNETLoader")["unet_name"], "qwen_image_2.1_bf16.safetensors");
+    assert_eq!(input("CLIPLoader")["clip_name"], "qwen3vl_8b_int8_convrot.safetensors");
+    assert!(input("TextEncodeQwenImage21")["images.image_2"].is_array(), "the reference goes along");
+    let recipe = |h: &Harness<'_, App>| h.state().state.doc().unwrap().doc.layers().last().unwrap().candidates.last().unwrap().recipe.clone();
+    assert_eq!((&recipe(&h)["model"], &recipe(&h)["variant"]), (&"qwen".into(), &"bf16".into()));
+
+    let klein = li_ai::ModelId::Klein4B;
+    h.get_by_value("Qwen Image 2.1").click();
+    h.run();
+    h.get_by_label(&klein.info().label).click();
+    h.run();
+    h.get_by_label("Apply edit").click();
+    finish(&mut h);
+    assert_eq!(recipe(&h)["model"], klein.key());
 }

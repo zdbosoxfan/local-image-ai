@@ -6,6 +6,11 @@ All notable changes to Local Image are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Local Image AI: Edit uses Qwen Image 2.1 until you pick another model, with up to nine reference
+  images beside the photo.
+
 ### Removed
 
 - Qwen Image 2.1 Turbo is no longer offered or downloaded. An installed file runs through its

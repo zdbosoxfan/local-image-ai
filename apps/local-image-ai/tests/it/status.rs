@@ -34,8 +34,18 @@ impl Drop for Service {
     }
 }
 
+/// The mock's node and file list without the files whose names contain one of `parts`.
+pub(crate) fn info_without(parts: &[&str]) -> serde_json::Value {
+    let mut info = li_ai::mock::object_info();
+    for (class, input) in [("UNETLoader", "unet_name"), ("CLIPLoader", "clip_name"), ("VAELoader", "vae_name")] {
+        let files = info[class]["input"]["required"][input][0].as_array_mut().unwrap();
+        files.retain(|name| !parts.iter().any(|part| name.as_str().unwrap().contains(part)));
+    }
+    info
+}
+
 /// Steps the window until `done` holds; the bar's thread answers within a few seconds.
-fn until<S>(h: &mut Harness<'_, S>, what: &str, done: impl Fn(&Harness<'_, S>) -> bool) {
+pub(crate) fn until<S>(h: &mut Harness<'_, S>, what: &str, done: impl Fn(&Harness<'_, S>) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(8);
     while !done(h) {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");

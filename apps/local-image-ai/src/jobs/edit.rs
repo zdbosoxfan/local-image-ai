@@ -14,14 +14,14 @@ use crate::app::{AppState, Outcome, Running};
 use crate::jobs::Job;
 use crate::tools::ToolKind;
 
-/// The edit families among those allowed in this app (decision 5 on the editor plan): FLUX.2 Klein,
-/// FLUX.3 Klein, Qwen Image Edit and FLUX.2 dev. FLUX.3 Klein shows only once its catalogue family
-/// declares edit, which it does not yet.
-const FAMILIES: [&str; 4] = ["flux2-klein", "flux3-klein", "qwen-edit", "flux2"];
+/// The edit families among those allowed in this app: Qwen Image 2.1, FLUX.2 Klein, FLUX.3 Klein,
+/// Qwen Image Edit and FLUX.2 dev. FLUX.3 Klein shows only once its catalogue family declares edit,
+/// which it does not yet.
+const FAMILIES: [&str; 5] = ["qwen-image-21", "flux2-klein", "flux3-klein", "qwen-edit", "flux2"];
 
 #[derive(Default)]
 pub struct Edit {
-    /// `None` until picked: the first listed model.
+    /// `None` until picked: Qwen Image 2.1.
     model: Option<ModelId>,
     instruction: String,
     /// Keys of the other open documents sent as references.
@@ -33,7 +33,7 @@ pub struct Edit {
 impl Edit {
     fn model(&self) -> Option<ModelId> {
         let listed = models();
-        self.model.filter(|m| listed.contains(m)).or_else(|| listed.first().copied())
+        [self.model, Some(ModelId::Qwen)].into_iter().flatten().find(|m| listed.contains(m)).or_else(|| listed.first().copied())
     }
 }
 
@@ -153,13 +153,15 @@ impl Frozen {
         let area = li_ai::inpaint::plan(&selection).context("the edit area is empty")?.context;
         let source = imageops::crop_imm(&rgba8(&self.image)?, area.x0, area.y0, area.width(), area.height()).to_image();
 
+        let service = li_ai::service();
         let mut request = GenerateRequest::new(self.model, self.instruction.clone());
+        request.variant = catalog::ready_preset(self.model, &service.inventory()?)?.0.variant.clone();
         request.mode = GenerateMode::Edit;
         (request.width, request.height) = source.dimensions();
         request.source = Some(source);
         request.references = self.references.iter().map(rgba8).collect::<anyhow::Result<_>>()?;
         request.seed = self.seed;
-        let generated = li_ai::service().generate_detailed(&request, control)?;
+        let generated = service.generate_detailed(&request, control)?;
         let patch = imageops::crop_imm(&generated.image, x - area.x0, y - area.y0, w, h).to_image();
         let patch = Image::from_u8(w, h, ChannelLayout::Rgba, patch.into_raw())?;
         let recipe = json!({
@@ -185,18 +187,20 @@ fn top_edit_layer(doc: &li_ai_doc::Document) -> Option<&li_ai_doc::Layer> {
 }
 
 /// The catalogue's models that edit, from the allowed families, minus any whose licence bars
-/// client use of outputs.
+/// client use of outputs. An installed model that runs through a workflow template is left out:
+/// this app has no model setup to compile one.
 fn models() -> Vec<ModelId> {
     catalog::catalog()
         .models
         .iter()
-        .filter(|m| m.edit && !m.tool && FAMILIES.contains(&m.family.as_str()))
+        .filter(|m| m.edit && !m.tool && !m.template_engine && FAMILIES.contains(&m.family.as_str()))
         .map(|m| m.id)
         .filter(|&m| client_use(m) != ClientUse::Barred)
         .collect()
 }
 
-fn files(model: ModelId) -> Vec<li_ai::family::FileSpec> {
+/// The files of the variant `model` downloads by default.
+pub(super) fn files(model: ModelId) -> Vec<li_ai::family::FileSpec> {
     catalog::preset(model, catalog::default_variant(model)).map(|p| p.files.clone()).unwrap_or_default()
 }
 
