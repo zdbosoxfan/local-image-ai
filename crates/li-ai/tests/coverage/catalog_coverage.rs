@@ -323,6 +323,26 @@ fn qwen_21_installed_files_need_their_text_encoder() {
     assert!(!a.available && a.reason.contains("Set up"), "{a:?}");
 }
 
+/// The curated Klein 9B runs with its 8B text encoder at any precision, never with the 4B one of
+/// its family.
+#[test]
+fn klein_9b_is_not_ready_with_the_4b_text_encoder() {
+    let with = |clips: &[&str]| {
+        let mut info = info_with(&[
+            ("UNETLoader", "unet_name", &["flux-2-klein-9b-fp8.safetensors"]),
+            ("CLIPLoader", "clip_name", clips),
+            ("VAELoader", "vae_name", &["flux2-vae.safetensors"]),
+        ]);
+        info.0["CLIPLoader"]["input"]["required"]["type"] = json!([["flux2"]]);
+        availability(preset(ModelId::Klein9B, "fp8").unwrap(), &info)
+    };
+    let a = with(&["qwen_3_4b.safetensors"]);
+    assert!(!a.available && a.reason.contains("qwen_3_8b_fp8mixed.safetensors"), "{a:?}");
+    let a = with(&["qwen_3_4b.safetensors", "qwen_3_8b.safetensors"]);
+    assert!(a.available, "{a:?}");
+    assert_eq!(a.files[&Role::Clip], "qwen_3_8b.safetensors");
+}
+
 /// The BF16 model with the INT8 text encoder, or the other way round, is ready as it is.
 #[test]
 fn qwen_21_is_ready_with_any_mix_of_precisions() {

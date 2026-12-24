@@ -510,8 +510,12 @@ pub fn usable(model: ModelId, file: &FileSpec, mut found: impl FnMut(&FileSpec) 
     if found(file) {
         return Some(file.clone());
     }
-    let component = !matches!(file.role, Role::Unet | Role::Checkpoint | Role::Lora | Role::Upscaler);
-    presets_for(model).flat_map(|p| &p.files).find(|f| component && f.role == file.role && found(f)).cloned()
+    presets_for(model).flat_map(|p| &p.files).find(|f| is_component(f.role) && f.role == file.role && found(f)).cloned()
+}
+
+/// Text encoders and VAEs, which a model takes at any precision.
+fn is_component(role: Role) -> bool {
+    !matches!(role, Role::Unet | Role::Checkpoint | Role::Lora | Role::Upscaler)
 }
 
 /// The first of `model`'s presets that can run on the connected ComfyUI, or why its default one
@@ -587,8 +591,13 @@ pub fn availability(preset: &Preset, info: &ObjectInfo) -> Availability {
             Some(f.name.clone())
         } else {
             let (class, input) = f.role.loader();
-            // A text encoder or VAE in another precision serves as well as the pinned one.
-            info.find_file(class, input, &f.name).or_else(|| components.iter().find(|(role, _)| *role == f.role).map(|(_, name)| name.clone()))
+            // A text encoder or VAE in another precision serves as well as the pinned one, but only
+            // the same model: a family's sizes can take different encoders. The family's order of
+            // preference comes first.
+            let key = |name: &str| crate::stem::stem_key(name).key;
+            info.find_file(class, input, &f.name)
+                .or_else(|| components.iter().find(|(role, name)| *role == f.role && key(name) == key(&f.name)).map(|(_, name)| name.clone()))
+                .or_else(|| is_component(f.role).then(|| crate::inventory::installed_stem(info, f.role, &f.name)).flatten())
         };
         match found {
             Some(found) => {
