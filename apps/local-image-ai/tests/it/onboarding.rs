@@ -140,6 +140,7 @@ fn app() -> Harness<'static, App> {
 
 #[test]
 fn the_start_screen_picks_a_task_and_can_continue_without_comfyui() {
+    let _service = crate::status::Service::point_at(&crate::status::free_address());
     let (store, held) = local_image_store(json!({}));
     with_store_backend(store, || {
         let mut h = app();
