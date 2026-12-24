@@ -9,7 +9,8 @@ All notable changes to Local Image are recorded here. The format follows
 ### Added
 
 - Local Image AI: Edit uses Qwen Image 2.1 until you pick another model, with up to nine reference
-  images beside the photo.
+  images beside the photo. The model gets the photo at no more than 1536 x 1536 pixels in area,
+  and the result is enlarged to the photo's size.
 
 - Local Image AI: Cutout can find the subject with Qwen Image 2.1 on ComfyUI. It is the default
   while ComfyUI is connected and has the model's files; otherwise Fast is. The photo's own pixels
