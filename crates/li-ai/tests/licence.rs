@@ -84,6 +84,29 @@ fn verdicts_follow_the_owner_licence_decisions() {
     assert!(licences(cutout, None).iter().any(|l| l.caveat.as_deref().is_some_and(|c| c.contains("DIS5K"))));
 }
 
+/// The owner's decision (2026-12-24): Qwen Image 2.1 is accepted, with its non-commercial licence
+/// spelled out; its text encoder keeps its own (Apache) licence.
+#[test]
+fn qwen_image_21_is_owner_accepted_with_a_plain_caveat() {
+    let owner = ClientUse::OwnerAccepted { adr: "ADR-2026-12-24".into() };
+    for variant in ["int8", "bf16"] {
+        for (index, expected) in [(0, &owner), (1, &ClientUse::Cleared), (2, &owner)] {
+            assert_eq!(client_use(&pinned("qwen", variant, index), None), *expected, "{variant} file {index}");
+        }
+        let licence = licences(&pinned("qwen", variant, 0), None)[0];
+        assert_eq!(licence.name, "Qwen Research License");
+        assert!(licence.url.starts_with("https://"), "{}", licence.url);
+        let caveat = licence.caveat.as_deref().unwrap();
+        assert!(caveat.contains("non-commercial") && caveat.contains("Check it for your own use"), "{caveat}");
+    }
+    // Turbo is not offered, but a ComfyUI template can still ask for its files.
+    for name in ["qwen_image_2.1_turbo_bf16.safetensors", "qwen_image_2.1_turbo_int8_convrot.safetensors"] {
+        assert_eq!(client_use(&named(Role::Unet, name), None), owner, "{name}");
+    }
+    let lora = Identity { kind: FileKind::Lora, arch: Some("qwen-image-21".into()), ..Default::default() };
+    assert_eq!(client_use(&named(Role::Lora, "someones_style.safetensors"), Some(&lora)), owner);
+}
+
 /// The owner's decision (2026-11-14): a LoRA inherits the verdict of the base its weights or
 /// metadata name. Base weights themselves still clear only by pin or official name.
 #[test]

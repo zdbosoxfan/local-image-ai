@@ -10,15 +10,17 @@ use li_ai::discovery::Scan;
 use li_ai::family::{FileSpec, Role};
 use li_ai::licence;
 use li_ai::setup::Gpu;
+use li_ai::{ModelId, catalog};
 use li_i18n::tl;
 use li_ui_kit::fonts;
 use li_ui_kit::theme::Tokens;
 use li_ui_kit::widgets;
 
 use crate::app::AppState;
+use crate::jobs::cutout::Tier;
 use crate::jobs::{JobKind, Jobs};
 use crate::settings::{self, Settings};
-use crate::status::Engine;
+use crate::status::{Engine, Status};
 
 /// `setup_mode` value Local Image already reserves for "set ComfyUI up later".
 const WITHOUT_COMFY: &str = "later";
@@ -74,7 +76,8 @@ fn tasks(ui: &mut egui::Ui, state: &mut AppState, jobs: &mut Jobs) -> Option<Sta
     });
     ui.add_space(16.0);
     let up = comfy_up(state.status.engine());
-    let on_disk = on_disk(ui.ctx(), jobs, &state.settings.ai.model_dir());
+    let on_disk = on_disk(ui.ctx(), jobs, &state.status, &state.settings.ai.model_dir());
+    let on_cpu = |kind| kind == JobKind::Cutout && jobs.cutout.tier != Tier::Qwen;
     let files = |kind| on_disk.iter().find(|(k, _)| *k == kind).map_or(&[][..], |(_, files)| files.as_slice());
     let gap = 12.0;
     let columns = if ui.available_width() > 640.0 { 3 } else { 2 };
@@ -84,7 +87,7 @@ fn tasks(ui: &mut egui::Ui, state: &mut AppState, jobs: &mut Jobs) -> Option<Sta
             ui.spacing_mut().item_spacing.x = gap;
             for &kind in row {
                 let missing = files(kind).iter().filter(|(_, present)| !present).count();
-                if task_card(ui, kind, state.job == kind, task_status(kind, up, missing, &t), width).clicked() {
+                if task_card(ui, kind, state.job == kind, task_status(kind, on_cpu(kind), up, missing, &t), width).clicked() {
                     state.job = kind;
                 }
             }
@@ -104,7 +107,7 @@ fn tasks(ui: &mut egui::Ui, state: &mut AppState, jobs: &mut Jobs) -> Option<Sta
 /// read once and kept until that can have changed: when the start page opens (back from the model
 /// library, say), the model folder moves or a download installs files. The folder can be on a NAS,
 /// so it is not read every frame.
-fn on_disk(ctx: &egui::Context, jobs: &mut Jobs, model_dir: &Path) -> Vec<(JobKind, Vec<(FileSpec, bool)>)> {
+fn on_disk(ctx: &egui::Context, jobs: &mut Jobs, status: &Status, model_dir: &Path) -> Vec<(JobKind, Vec<(FileSpec, bool)>)> {
     #[derive(Clone)]
     struct Read {
         frame: u64,
@@ -116,18 +119,48 @@ fn on_disk(ctx: &egui::Context, jobs: &mut Jobs, model_dir: &Path) -> Vec<(JobKi
     let (frame, installs) = (ctx.cumulative_frame_nr(), crate::models::installs());
     let kept = ctx.data(|d| d.get_temp::<Read>(id)).filter(|r| frame <= r.frame + 1 && r.model_dir == model_dir && r.installs == installs);
     let mut read = kept.unwrap_or_else(|| Read { frame, model_dir: model_dir.to_owned(), installs, present: Arc::default() });
-    let mut present = |file: FileSpec| {
-        let path = li_ai::download::target_path(model_dir, &file);
-        let on_disk = match read.present.get(&path) {
+    let mut present = |file: &FileSpec| {
+        let path = li_ai::download::target_path(model_dir, file);
+        match read.present.get(&path) {
             Some(&on_disk) => on_disk,
             None => *Arc::make_mut(&mut read.present).entry(path).or_insert_with_key(|path| path.exists()),
-        };
-        (file, on_disk)
+        }
     };
-    let tasks = JobKind::ALL.iter().map(|&kind| (kind, jobs.get_mut(kind).files().into_iter().map(&mut present).collect())).collect();
+    let qwen = catalog::presets_for(ModelId::Qwen).next().map(|p| &p.files);
+    let tasks = JobKind::ALL
+        .iter()
+        .map(|&kind| {
+            let files = jobs.get_mut(kind).files();
+            let files = if Some(&files) == qwen {
+                qwen_files(status, &mut present)
+            } else {
+                files.into_iter().map(|file| (present(&file), file)).map(|(on_disk, file)| (file, on_disk)).collect()
+            };
+            (kind, files)
+        })
+        .collect();
     read.frame = frame;
     ctx.data_mut(|d| d.insert_temp(id, read));
     tasks
+}
+
+/// Qwen Image 2.1's files: the ones ComfyUI runs it with, else its first variant complete in the
+/// model folder, else its default variant with what is missing.
+fn qwen_files(status: &Status, present: &mut impl FnMut(&FileSpec) -> bool) -> Vec<(FileSpec, bool)> {
+    if let Ok(files) = status.qwen() {
+        return files.iter().map(|file| (file.clone(), true)).collect();
+    }
+    let mut variants: Vec<Vec<(FileSpec, bool)>> = Vec::new();
+    for preset in catalog::presets_for(ModelId::Qwen) {
+        let mut on_disk = |file: &FileSpec| {
+            let found = catalog::usable(ModelId::Qwen, file, &mut *present);
+            let on_disk = found.is_some();
+            (found.unwrap_or_else(|| file.clone()), on_disk)
+        };
+        variants.push(preset.files.iter().map(&mut on_disk).collect());
+    }
+    let complete = variants.iter().position(|files| files.iter().all(|(_, on_disk)| *on_disk));
+    if variants.is_empty() { Vec::new() } else { variants.swap_remove(complete.unwrap_or(0)) }
 }
 
 /// The picked task's files: part, name, size, licence and whether it is on disk, under the
@@ -171,6 +204,8 @@ fn needs(ui: &mut egui::Ui, kind: JobKind, files: &[(FileSpec, bool)]) -> bool {
                 ui.end_row();
             }
         });
+        ui.add_space(8.0);
+        li_ai_ui::library::licence_notes(ui, &files.iter().map(|(file, _)| file.clone()).collect::<Vec<_>>());
         if !missing.is_empty() {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -209,12 +244,12 @@ fn task_text(kind: JobKind) -> (&'static str, &'static str) {
 }
 
 /// The status line: (dot, state, detail). Remove is always ready through Quick Heal; the others
-/// need their files, and all but Cutout need ComfyUI.
-fn task_status(kind: JobKind, comfy_up: bool, missing: usize, t: &Tokens) -> (Color32, &'static str, String) {
+/// need their files, and all but a Cutout on the CPU need ComfyUI.
+fn task_status(kind: JobKind, on_cpu: bool, comfy_up: bool, missing: usize, t: &Tokens) -> (Color32, &'static str, String) {
     match kind {
         JobKind::Remove => (t.success, tl!("Ready"), tl!("- Quick Heal and LaMa on CPU").to_owned()),
         _ if missing > 0 => (t.warning, tl!("Needs setup"), li_i18n::trn(li_i18n::current(), missing as u64, "- {n} file", "- {n} files")),
-        JobKind::Cutout => (t.success, tl!("Ready"), tl!("- runs without ComfyUI").to_owned()),
+        _ if on_cpu => (t.success, tl!("Ready"), tl!("- runs without ComfyUI").to_owned()),
         _ if comfy_up => (t.success, tl!("Ready"), String::new()),
         _ => (t.warning, tl!("Needs ComfyUI"), tl!("- see Engine").to_owned()),
     }

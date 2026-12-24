@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use egui::{Color32, RichText};
-use li_ai::browser::{self, CatalogFile, HttpNet, Item, Plan};
+use li_ai::browser::{self, CatalogFile, HttpNet, Item, Plan, PlannedFile};
 use li_ai::comfy::JobControl;
 use li_ai::settings::AiSettings;
 use serde_json::Value;
@@ -120,14 +120,7 @@ pub fn downloads() -> Vec<Download> {
                     (true, false, Some(e)) => DownloadState::Failed(e.clone()),
                     (true, false, None) => return None,
                 };
-                let files = again.plan.files.iter().map(|f| li_ai::family::FileSpec {
-                    name: f.name.clone(),
-                    sha256: f.sha256.clone(),
-                    bytes: f.bytes,
-                    ..Default::default()
-                });
-                let verdict =
-                    files.map(|f| li_ai::licence::client_use(&f, None)).max_by_key(|v| v.strictness()).unwrap_or(li_ai::licence::ClientUse::Unreviewed);
+                let verdict = li_ai::licence::strictest(again.plan.files.iter().map(|f| li_ai::licence::client_use(&f.spec(), None)));
                 Some(Download { id: id.clone(), title: again.item.title.clone(), done: run.done, total: run.total, state, verdict })
             })
             .collect();
@@ -455,6 +448,7 @@ pub(super) fn confirm_window(ctx: &egui::Context, t: &Tokens) {
                     if item.commercial == Some(false) {
                         ui.label(RichText::new(tl!("The author doesn't allow commercial use.")).color(t.warning));
                     }
+                    crate::library::licence_notes(ui, &p.files.iter().map(PlannedFile::spec).collect::<Vec<_>>());
                     if p.gated {
                         ui.label(
                             RichText::new(tl!(

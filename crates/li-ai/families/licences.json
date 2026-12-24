@@ -36,6 +36,12 @@
       "url": "https://huggingface.co/black-forest-labs/FLUX.2-dev/blob/main/LICENSE.md",
       "verdict": { "owner_accepted": { "adr": "ADR-2026-11-14 s2(d)" } },
       "caveat": "Section 2(d) allows commercial use of outputs; sections 1(c) and 4(a) restrict commercial use of the model and its data. Reviewers split on it; the owner accepted the output clause."
+    },
+    "qwen-research": {
+      "name": "Qwen Research License",
+      "url": "https://github.com/QwenLM/Qwen-Image-2.1/blob/main/LICENSE",
+      "verdict": { "owner_accepted": { "adr": "ADR-2026-12-24" } },
+      "caveat": "The model's own licence covers non-commercial use only. The publisher has said publicly that outputs are not covered by it. Check it for your own use."
     }
   },
   "on_device": {
@@ -62,6 +68,7 @@
     { "arch": "flux2-klein", "variant": "9b", "licence": "flux-non-commercial-2.1" },
     { "arch": "moss-image", "licence": "apache-2.0" },
     { "arch": "qwen-edit", "licence": "apache-2.0" },
+    { "arch": "qwen-image-21", "licence": "qwen-research" },
     { "arch": "ernie", "licence": "apache-2.0" }
   ],
   "official": [
@@ -115,6 +122,14 @@
         "moss_image_sft_int8_convrot.safetensors",
         "qwen_image_edit_bf16.safetensors",
         "qwen_image_edit_fp8_e4m3fn.safetensors"
+      ]
+    },
+    {
+      "licence": "qwen-research",
+      "source": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/tree/aacf31a6d48e707f352ecba714cee0680da3479b (read 2026-12-24)",
+      "names": [
+        "qwen_image_2.1_turbo_bf16.safetensors",
+        "qwen_image_2.1_turbo_int8_convrot.safetensors"
       ]
     }
   ]

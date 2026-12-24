@@ -16,7 +16,7 @@ use crate::model_browser::{self, DownloadState};
 use crate::{Removal, widgets};
 
 /// The model families Local Image AI shows; the others stay hidden.
-pub const FAMILIES: &[&str] = &["flux2-klein", "flux3-klein", "flux2", "krea2", "moss-image", "qwen-edit", "seedvr2", "realplksr", "bsrgan"];
+pub const FAMILIES: &[&str] = &["flux2-klein", "flux3-klein", "flux2", "krea2", "moss-image", "qwen-image-21", "qwen-edit", "seedvr2", "realplksr", "bsrgan"];
 
 /// The jobs a model can do, in the app's workspace order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,10 +73,16 @@ struct Entry {
 fn scan(model_dir: &Path, on_device_dir: &Path) -> Vec<Entry> {
     let mut out = Vec::new();
     for m in catalog::catalog().models.iter().filter(|m| FAMILIES.contains(&m.family.as_str())) {
-        let jobs: Vec<Job> = [(m.inpaint, Job::Remove), (m.text_to_image, Job::Generate), (m.edit, Job::Edit), (m.upscale, Job::Upscale)]
-            .into_iter()
-            .filter_map(|(on, job)| on.then_some(job))
-            .collect();
+        let jobs: Vec<Job> = [
+            (m.inpaint, Job::Remove),
+            (m.id == catalog::ModelId::Qwen, Job::Cutout),
+            (m.text_to_image, Job::Generate),
+            (m.edit, Job::Edit),
+            (m.upscale, Job::Upscale),
+        ]
+        .into_iter()
+        .filter_map(|(on, job)| on.then_some(job))
+        .collect();
         let entry = |files: Vec<(PathBuf, li_ai::family::FileSpec)>, removal: Removal, detail: String| {
             let verdict = files.iter().map(|(_, f)| li_ai::licence::client_use(f, None)).max_by_key(|v| v.strictness()).unwrap_or(ClientUse::Unreviewed);
             Entry {
@@ -94,18 +100,19 @@ fn scan(model_dir: &Path, on_device_dir: &Path) -> Vec<Entry> {
         };
         match m.origin {
             Origin::Profile => {
-                let presets: Vec<&catalog::Preset> = catalog::presets_for(m.id).filter(|p| li_ai::download::missing_files(model_dir, p).is_empty()).collect();
-                if presets.is_empty() {
-                    continue;
-                }
                 let mut files: Vec<(PathBuf, li_ai::family::FileSpec)> = Vec::new();
-                for f in presets.iter().flat_map(|p| &p.files) {
-                    let path = li_ai::download::target_path(model_dir, f);
+                for f in catalog::presets_for(m.id).filter_map(|p| li_ai::download::installed_files(model_dir, p)).flatten() {
+                    let path = li_ai::download::target_path(model_dir, &f);
                     if !files.iter().any(|(p, _)| *p == path) {
-                        files.push((path, f.clone()));
+                        files.push((path, f));
                     }
                 }
-                out.push(entry(files, Removal::Presets(presets.iter().map(|p| p.id()).collect()), m.best_for.clone()));
+                if files.is_empty() {
+                    continue;
+                }
+                let used = |p: &&catalog::Preset| p.files.iter().any(|f| files.iter().any(|(_, on_disk)| on_disk.name == f.name));
+                let presets = catalog::presets_for(m.id).filter(used).map(|p| p.id()).collect();
+                out.push(entry(files, Removal::Presets(presets), m.best_for.clone()));
             }
             Origin::Installed => {
                 let Some((folders, name)) = (match m.id.key().split_once(':') {
@@ -186,6 +193,29 @@ pub fn licence_chip(ui: &mut egui::Ui, verdict: &ClientUse) -> egui::Response {
     }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), &text));
     response.on_hover_text(meaning)
+}
+
+/// What the licences of `files` leave to the person's own reading, each under the licence's name,
+/// which opens its text. A prompt enhancer without a record shows its model's licence.
+pub fn licence_notes(ui: &mut egui::Ui, files: &[li_ai::family::FileSpec]) {
+    let mut shown: Vec<&str> = Vec::new();
+    let mut licences = Vec::new();
+    for file in files {
+        licences.extend(li_ai::licence::licences(file, None));
+        if let Some(model) = li_ai::licence::enhanced_model(file) {
+            let text = tl!("{file}: its own licence is not recorded. Its model's licence is {licence}.");
+            ui.label(li_i18n::fmt(text, &[("file", &file.name), ("licence", &model.name)]));
+            licences.push(model);
+        }
+    }
+    for licence in licences {
+        let Some(caveat) = licence.caveat.as_deref().filter(|_| !shown.contains(&licence.name.as_str())) else { continue };
+        shown.push(&licence.name);
+        if ui.link(&licence.name).on_hover_text(tl!("Read the licence")).clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(&licence.url));
+        }
+        ui.label(egui::RichText::new(tl!(caveat)).color(Tokens::get(ui.ctx()).text_dim));
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

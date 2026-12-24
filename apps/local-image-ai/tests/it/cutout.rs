@@ -3,10 +3,14 @@
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use li_ai::JobControl;
+use li_ai::mock::MockComfy;
 use li_ai_doc::{Document, JobKind};
 use local_image_ai::App;
-use local_image_ai::jobs::cutout::{Cutout, Output, cut_out};
+use local_image_ai::jobs::cutout::{Cutout, Output, Tier, cut_out};
+use local_image_ai::status::Engine;
 use photocraft_codecs::{ChannelLayout, Image, Metadata, SampleType};
+
+use crate::status::{Service, free_address, info_without, until};
 
 const W: u32 = 24;
 const H: u32 = 8;
@@ -156,4 +160,181 @@ fn the_cut_out_button_waits_for_an_image() {
     h.get_by_label("Cut out").click();
     h.run();
     assert!(h.state().state.last.is_none(), "nothing was started or refused");
+}
+
+/// The window on the Cutout workspace with a photo open: a bright square on a dark ground, in 16
+/// bits.
+fn window() -> (Harness<'static, App>, Image) {
+    let mut h = Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(|cc| App::new(cc));
+    let samples: Vec<u16> = (0..200 * 160)
+        .flat_map(|i| {
+            let (x, y, grain) = (i % 200, i / 200, (i * 37 % 251) as u16);
+            if (60..140).contains(&x) && (40..120).contains(&y) { [60_000 + grain, 50_000 + grain, grain] } else { [5_000 + grain; 3] }
+        })
+        .collect();
+    let photo = Image::from_u16(200, 160, ChannelLayout::Rgb, &samples).unwrap();
+    open(&mut h, &photo);
+    h.state_mut().state.job = local_image_ai::jobs::JobKind::Cutout;
+    h.state_mut().jobs.cutout.refine = false;
+    h.run_steps(2);
+    (h, photo)
+}
+
+fn open(h: &mut Harness<'_, App>, photo: &Image) {
+    let state = &mut h.state_mut().state;
+    state.docs.clear();
+    state.add_doc("chair.tif".into(), None, photo.clone()).unwrap();
+}
+
+fn tier(h: &Harness<'_, App>) -> Tier {
+    h.state().jobs.cutout.tier
+}
+
+fn cut(h: &mut Harness<'_, App>) {
+    h.state_mut().state.last = None;
+    h.run_steps(2);
+    h.get_by_label("Cut out").click();
+    until(h, "the cutout", |h| h.state().state.last.is_some());
+}
+
+fn error(h: &Harness<'_, App>) -> Option<String> {
+    h.state().state.last.as_ref().unwrap().error.as_ref().map(|e| format!("{e:#}"))
+}
+
+#[test]
+fn cutout_uses_qwen_image_21_while_comfyui_can_run_it_and_fast_otherwise() {
+    let comfy = MockComfy::start().unwrap();
+    comfy.set_object_info(info_without(&["qwen_image_2.1"]));
+    let service = Service::point_at(comfy.host());
+    let (mut h, _) = window();
+    until(&mut h, "the file list", |h| h.state().state.status.qwen().is_err_and(|e| e.contains("qwen_image_2.1")));
+    h.step();
+    assert_eq!(tier(&h), Tier::Fast, "the model is not installed");
+
+    // Picked all the same: it stays picked, says what is missing and does not run.
+    h.get_by_label("Qwen Image 2.1").click();
+    h.run_steps(3);
+    assert_eq!(tier(&h), Tier::Qwen);
+    assert!(h.query_by_label_contains("qwen_image_2.1_int8_convrot.safetensors").is_some(), "the reason names the missing file");
+    h.get_by_label("Cut out").click();
+    h.run_steps(3);
+    assert!(comfy.prompts().is_empty() && h.state().state.last.is_none());
+    drop((h, service, comfy));
+
+    let comfy = MockComfy::start().unwrap();
+    comfy.set_object_info(info_without(&["qwen_image_2.1_int8", "qwen3vl_8b_bf16"]));
+    let service = Service::point_at(comfy.host());
+    let (mut h, _) = window();
+    until(&mut h, "Qwen Image 2.1", |h| tier(h) == Tier::Qwen);
+    h.get_by_label("Fast").click();
+    h.run_steps(3);
+    assert_eq!(tier(&h), Tier::Fast, "a pick is not overruled");
+    drop((h, service, comfy));
+
+    let _service = Service::point_at(&free_address());
+    let (mut h, _) = window();
+    until(&mut h, "ComfyUI off", |h| h.query_by_label("ComfyUI off").is_some());
+    assert_eq!((h.state().state.status.engine(), tier(&h)), (Engine::Off, Tier::Fast));
+}
+
+#[test]
+fn a_qwen_cutout_keeps_the_photos_own_pixels_in_every_output() {
+    let comfy = MockComfy::start().unwrap();
+    let _service = Service::point_at(comfy.host());
+    let (mut h, photo) = window();
+    until(&mut h, "Qwen Image 2.1", |h| tier(h) == Tier::Qwen);
+    let (subject, ground) = ((100, 80), (5, 5));
+    for output in [Output::Transparent, Output::Mask, Output::Colour, Output::Blur] {
+        open(&mut h, &photo);
+        h.state_mut().jobs.cutout.output = output;
+        h.state_mut().jobs.cutout.colour = [0.0, 0.0, 1.0];
+        cut(&mut h);
+        assert_eq!(error(&h), None, "{output:?}");
+        let doc = &h.state().state.doc().unwrap().doc;
+        let result = doc.flatten();
+        assert_eq!((result.dimensions(), result.sample_type()), ((200, 160), SampleType::U16));
+        let at = |(x, y): (u32, u32)| pixel(&result, x, y);
+        let original = |(x, y): (u32, u32)| pixel(&photo, x, y);
+        match output {
+            Output::Mask => assert_eq!((at(subject), at(ground)), (vec![1.0; 3], vec![0.0; 3])),
+            _ => assert_eq!(at(subject)[..3], original(subject)[..], "{output:?} keeps the subject's 16-bit pixels"),
+        }
+        match output {
+            Output::Transparent => assert_eq!((at(subject)[3], at(ground)[3]), (1.0, 0.0)),
+            Output::Colour => assert_eq!(at(ground), [0.0, 0.0, 1.0]),
+            Output::Blur | Output::Mask => {}
+        }
+        if matches!(output, Output::Colour | Output::Blur) {
+            let recipe = &doc.layers().last().unwrap().candidates[0].recipe;
+            assert_eq!((&recipe["model"], &recipe["variant"]), (&"qwen".into(), &"int8".into()));
+            let prompt = comfy.prompts().pop().unwrap();
+            let sampler = prompt.as_object().unwrap().values().find(|n| n["class_type"] == "KSampler").unwrap();
+            assert_eq!(recipe["seed"], sampler["inputs"]["seed"], "the seed that ran");
+        }
+    }
+    assert_eq!(comfy.prompts().len(), 4);
+}
+
+/// A photo over the model's 4 megapixels goes to it smaller, and the matte comes back at the
+/// photo's size with its edges where the subject's are.
+#[test]
+fn a_qwen_cutout_of_a_very_wide_photo_keeps_its_size_and_edges() {
+    let comfy = MockComfy::start().unwrap();
+    let _service = Service::point_at(comfy.host());
+    let (mut h, _) = window();
+    until(&mut h, "Qwen Image 2.1", |h| tier(h) == Tier::Qwen);
+    let (width, height) = (8000, 600);
+    let (columns, rows) = (3000..5000, 150..450);
+    let samples: Vec<u8> =
+        (0..width * height).flat_map(|i| if columns.contains(&(i % width)) && rows.contains(&(i / width)) { [240, 200, 10] } else { [20; 3] }).collect();
+    open(&mut h, &Image::from_u8(width, height, ChannelLayout::Rgb, samples).unwrap());
+    cut(&mut h);
+    assert_eq!(error(&h), None);
+    let result = h.state().state.doc().unwrap().doc.flatten();
+    assert_eq!(result.dimensions(), (width, height));
+    let covered = |x: u32, y: u32| result.get(x, y, 3) > 0.5;
+    let across: Vec<u32> = (0..width).filter(|&x| covered(x, 300)).collect();
+    let down: Vec<u32> = (0..height).filter(|&y| covered(4000, y)).collect();
+    // One pixel the model sees is about two of the photo's.
+    for (found, subject) in [(across, columns), (down, rows)] {
+        let (first, end) = (found[0], found[found.len() - 1] + 1);
+        assert!(first.abs_diff(subject.start) <= 3 && end.abs_diff(subject.end) <= 3, "covered {first}..{end}, subject {subject:?}");
+        assert_eq!(found.len() as u32, end - first, "one solid subject");
+    }
+}
+
+#[test]
+fn a_picture_without_transparency_is_an_error_that_leaves_the_photo_alone() {
+    let comfy = MockComfy::start().unwrap();
+    let _service = Service::point_at(comfy.host());
+    let (mut h, photo) = window();
+    until(&mut h, "Qwen Image 2.1", |h| tier(h) == Tier::Qwen);
+    let mut opaque = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_raw(200, 160, photo.to_rgba8()).unwrap().write_to(&mut opaque, image::ImageFormat::Png).unwrap();
+    comfy.queue_outputs(vec![opaque.into_inner(); 3]);
+    cut(&mut h);
+    assert!(error(&h).unwrap().contains("no transparency"), "{:?}", error(&h));
+    assert_eq!(h.state().state.docs.len(), 1);
+    assert!(h.state().state.doc().unwrap().doc.layers().is_empty());
+    assert_eq!(tier(&h), Tier::Qwen, "no other model steps in");
+}
+
+#[test]
+fn stop_ends_the_cutout_on_comfyui() {
+    let comfy = MockComfy::start().unwrap();
+    // Far longer than the test waits, so only a cancel can end the job.
+    comfy.delay_ms.store(60_000, std::sync::atomic::Ordering::SeqCst);
+    let _service = Service::point_at(comfy.host());
+    let (mut h, _) = window();
+    until(&mut h, "Qwen Image 2.1", |h| tier(h) == Tier::Qwen);
+    h.step();
+    h.get_by_label("Cut out").click();
+    let on_comfyui = || li_ai::service().client.queue_state().unwrap()["queue_running"].as_array().unwrap().len();
+    until(&mut h, "the job on ComfyUI", |_| on_comfyui() == 1);
+    h.step();
+    h.get_by_label("Stop").click();
+    until(&mut h, "the stop", |h| h.state().state.running.is_none());
+    assert_eq!(on_comfyui(), 0, "ComfyUI stopped the job too");
+    assert_eq!(comfy.interrupts(), 0, "a global interrupt could stop another app's job");
+    assert_eq!(h.state().state.docs.len(), 1);
 }

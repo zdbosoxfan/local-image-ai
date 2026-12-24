@@ -185,6 +185,42 @@ fn fix_buttons_dispatch_their_setup_calls() {
 }
 
 #[test]
+fn the_download_dialog_shows_each_files_own_licence_notes() {
+    let mut h = harness(fixture(), MOSS, vec2(1100.0, 760.0));
+    let mut ask = |name: &str, folder: &str| {
+        let file = li_ai::catalog::presets().iter().flat_map(|p| &p.files).find(|f| f.name == name).unwrap();
+        let planned = li_ai::browser::PlannedFile {
+            name: file.name.clone(),
+            folder: folder.into(),
+            url: file.url.clone(),
+            bytes: file.bytes,
+            sha256: file.sha256.clone(),
+        };
+        with(|s| s.confirm_download = Some(li_ai::browser::Plan { files: vec![planned], ..Default::default() }));
+        h.run_steps(3);
+        h.get_by_label("Download");
+        let shown = |text: &str| h.query_by_label_contains(text).is_some();
+        (shown("Qwen Research License") && shown("non-commercial use only"), shown("FLUX Non-Commercial"))
+    };
+    assert_eq!(ask("qwen_image_2.1_vae_bf16.safetensors", "vae"), (true, false));
+    // Apache files that models under those licences also use.
+    assert_eq!(ask("qwen3vl_8b_bf16.safetensors", "text_encoders"), (false, false));
+    assert_eq!(ask("flux2-vae.safetensors", "vae"), (false, false));
+}
+
+#[test]
+fn a_prompt_enhancer_shows_its_models_licence_and_that_its_own_is_not_recorded() {
+    let mut h = harness(fixture(), MOSS, vec2(1100.0, 760.0));
+    let name = "qwen3.5_9b_qwen_image_2.1_pe_t2i.int8_convrot.safetensors";
+    let planned = li_ai::browser::PlannedFile { name: name.into(), folder: "text_encoders".into(), url: String::new(), bytes: 1, sha256: String::new() };
+    with(|s| s.confirm_download = Some(li_ai::browser::Plan { files: vec![planned], ..Default::default() }));
+    h.run_steps(3);
+    h.get_by_label("Download");
+    assert!(h.query_by_label_contains(&format!("{name}: its own licence is not recorded.")).is_some());
+    assert!(h.query_by_label("Qwen Research License").is_some() && h.query_by_label_contains("non-commercial use only").is_some());
+}
+
+#[test]
 fn verify_all_tests_the_untested_models_and_cancel_stops_it() {
     let mut h = harness(fixture(), FLUX3, vec2(1100.0, 760.0));
     h.get_by_label("Verify all ready (2)").click();

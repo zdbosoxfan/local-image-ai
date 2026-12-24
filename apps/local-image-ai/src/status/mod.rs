@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use egui::text::LayoutJob;
 use egui::{Align, Align2, Color32, Layout, TextFormat, vec2};
+use li_ai::family::FileSpec;
 use li_i18n::tl;
 use li_ui_kit::theme::Tokens;
 use li_ui_kit::widgets::{disabled_reason_tooltip, primary_button, secondary_button};
@@ -42,9 +43,18 @@ pub struct Status {
     answered_once: bool,
     /// What the last Eject, Start or Stop led to, at the left of the bar.
     note: Option<String>,
+    /// What to know about the last result, until it is dismissed or another job starts.
+    pub(crate) notice: Option<Notice>,
     /// The job running now or the one that just ended, for its failure message and retry button.
     run: Option<Watched>,
     worker: Option<Worker>,
+}
+
+/// Something to know about a result that was added all the same.
+#[derive(Clone, Copy, Debug)]
+pub struct Notice {
+    pub title: &'static str,
+    pub detail: &'static str,
 }
 
 struct Watched {
@@ -62,6 +72,15 @@ struct Watched {
 impl Status {
     pub fn engine(&self) -> Engine {
         self.engine
+    }
+
+    /// The installed files Qwen Image 2.1 runs with on the connected ComfyUI, or why it cannot run.
+    pub fn qwen(&self) -> Result<&[FileSpec], &str> {
+        let Some(probe) = &self.probe else { return Err(tl!("Checking ComfyUI")) };
+        if !probe.answered {
+            return Err(tl!("Qwen Image 2.1 runs on ComfyUI, which does not answer. Start it, or pick another model."));
+        }
+        probe.qwen.as_ref().map_or(Err(tl!("Checking ComfyUI")), |qwen| qwen.as_deref().map_err(String::as_str))
     }
 
     fn apply(&mut self, probe: Probe, running: bool) {
@@ -167,12 +186,24 @@ pub fn bar(ui: &mut egui::Ui, state: &mut AppState) {
             running.control.cancel();
         }
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            let hint = state.running.as_ref().map(|r| r.label.as_str()).or(state.status.note.as_deref()).unwrap_or_default();
+            let hint = match &state.running {
+                Some(running) => match running.control.progress().message {
+                    message if message.is_empty() => running.label.clone(),
+                    message => format!("{} - {}", running.label, tl!(&message)),
+                },
+                None => state.status.note.clone().unwrap_or_default(),
+            };
             ui.add(egui::Label::new(egui::RichText::new(hint).color(t.text_faint)).truncate());
         });
     });
     if let Some(failure) = failure {
         failure_card(ui, state, &failure, &t);
+    } else if let Some(notice) = state.status.notice {
+        card(ui, &t, t.warning, notice.title, notice.detail, |ui| {
+            if secondary_button(ui, tl!("Dismiss"), 0.0).clicked() {
+                state.status.notice = None;
+            }
+        });
     }
 }
 
@@ -240,37 +271,42 @@ fn failure(state: &mut AppState) -> Option<Failure> {
     Some(Failure { short: tl!("Failed"), title: li_i18n::fmt(tl!("{job} failed."), &[("job", label)]), detail, out_of_memory: false })
 }
 
-/// The failure message, floating over the canvas just above the bar, with its one fix.
+/// The failure message with its one fix.
 fn failure_card(ui: &egui::Ui, state: &mut AppState, failure: &Failure, t: &Tokens) {
+    card(ui, t, t.danger, &failure.title, &failure.detail, |ui| {
+        if secondary_button(ui, tl!("Dismiss"), 0.0).clicked() {
+            state.last = None;
+            state.status.run = None;
+        }
+        if retry_kind(state).is_none() {
+            return;
+        }
+        if failure.out_of_memory {
+            if primary_button(ui, tl!("Unload and retry"), 0.0).clicked()
+                && let Some(worker) = &state.status.worker
+            {
+                state.status.note = Some(tl!("Unloading models...").into());
+                worker.eject(true);
+            }
+        } else if primary_button(ui, tl!("Try again"), 0.0).clicked() {
+            rerun(state);
+        }
+    });
+}
+
+/// A message floating over the canvas just above the bar, with its buttons at the right.
+fn card(ui: &egui::Ui, t: &Tokens, edge: Color32, title: &str, detail: &str, buttons: impl FnOnce(&mut egui::Ui)) {
     let anchor = ui.max_rect().left_top() + vec2(150.0, -10.0);
-    egui::Area::new(egui::Id::new("status-failure")).order(egui::Order::Foreground).pivot(Align2::LEFT_BOTTOM).fixed_pos(anchor).show(ui.ctx(), |ui| {
-        egui::Frame::popup(ui.style()).fill(t.card).stroke(egui::Stroke::new(1.0, t.danger)).show(ui, |ui| {
+    egui::Area::new(egui::Id::new("status-card")).order(egui::Order::Foreground).pivot(Align2::LEFT_BOTTOM).fixed_pos(anchor).show(ui.ctx(), |ui| {
+        egui::Frame::popup(ui.style()).fill(t.card).stroke(egui::Stroke::new(1.0, edge)).show(ui, |ui| {
             ui.set_width(560.0);
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.set_max_width(330.0);
-                    ui.label(egui::RichText::new(&failure.title).strong().color(t.text));
-                    ui.label(egui::RichText::new(&failure.detail).color(t.text_dim));
+                    ui.label(egui::RichText::new(title).strong().color(t.text));
+                    ui.label(egui::RichText::new(detail).color(t.text_dim));
                 });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if secondary_button(ui, tl!("Dismiss"), 0.0).clicked() {
-                        state.last = None;
-                        state.status.run = None;
-                    }
-                    if retry_kind(state).is_none() {
-                        return;
-                    }
-                    if failure.out_of_memory {
-                        if primary_button(ui, tl!("Unload and retry"), 0.0).clicked()
-                            && let Some(worker) = &state.status.worker
-                        {
-                            state.status.note = Some(tl!("Unloading models...").into());
-                            worker.eject(true);
-                        }
-                    } else if primary_button(ui, tl!("Try again"), 0.0).clicked() {
-                        rerun(state);
-                    }
-                });
+                ui.with_layout(Layout::right_to_left(Align::Center), buttons);
             });
         });
     });

@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::comfy::ObjectInfo;
-use crate::family::{Family, Loader, Registry, Role};
+use crate::family::{Family, FileSpec, Loader, Registry, Role};
 
 pub mod hf;
 
@@ -203,8 +203,9 @@ pub fn family_for_label(reg: &Registry, label: &str) -> Option<String> {
             return Some(f.id.clone());
         }
     }
-    // A generation no profile lists ("HiDream O1", "Flux.3", "Qwen 2.1") is not its older namesake.
-    if matches!(crate::detect::generation(l), crate::detect::Gen::Unknown(_)) || low.starts_with("qwen 2") {
+    // A generation no profile lists ("HiDream O1", "Flux.3", "Qwen 2.5 VL") is not its older namesake.
+    let other_qwen = low.starts_with("qwen 2") && low != "qwen 2" && !low.starts_with("qwen 2.1");
+    if other_qwen || matches!(crate::detect::generation(l), crate::detect::Gen::Unknown(_)) {
         return None;
     }
     // ComfyUI-Manager's `base` spellings and common Civitai variants.
@@ -220,6 +221,7 @@ pub fn family_for_label(reg: &Registry, label: &str) -> Option<String> {
         ("flux.2", "flux2"),
         ("qwen-image-edit", "qwen-edit"),
         ("qwen-image", "qwen-image"),
+        ("qwen 2", "qwen-image-21"),
         ("qwen", "qwen-image"),
         ("hidream", "hidream"),
         ("ernie", "ernie"),
@@ -934,6 +936,19 @@ pub struct PlannedFile {
     pub url: String,
     pub bytes: u64,
     pub sha256: String,
+}
+
+impl PlannedFile {
+    /// The file as the licence records match it: a text encoder or VAE has its own licence, not the
+    /// one of a model that uses it.
+    pub fn spec(&self) -> FileSpec {
+        let role = match self.folder.as_str() {
+            "text_encoders" | "clip" => Role::Clip,
+            "vae" => Role::Vae,
+            _ => Role::default(),
+        };
+        FileSpec { role, name: self.name.clone(), sha256: self.sha256.clone(), bytes: self.bytes, ..Default::default() }
+    }
 }
 
 /// What installing a card does.

@@ -114,6 +114,35 @@ fn a_card_with_several_precisions_installs_only_the_one_chosen() {
 }
 
 #[test]
+fn the_install_window_shows_what_the_licence_leaves_to_the_person() {
+    use egui_kittest::kittest::Queryable;
+    let _lock = crate::testing::engine(crate::EngineStatus::default());
+    let main = &li_ai::catalog::presets_for(li_ai::ModelId::Qwen).next().unwrap().files[0];
+    let planned =
+        browser::PlannedFile { name: main.name.clone(), folder: main.folder.clone(), url: main.url.clone(), bytes: main.bytes, sha256: main.sha256.clone() };
+    let _plan = test_install_plan(Plan { files: vec![planned], license: "qwen-research".into(), ..Default::default() });
+    let file = browser::CatalogFile { name: main.name.clone(), folder: main.folder.clone(), ..Default::default() };
+    with(|s| {
+        s.confirm =
+            Some(Confirm::new(Item { id: "hf:Comfy-Org/Qwen-Image-2.1".into(), title: "Qwen-Image-2.1".into(), files: vec![file], ..Default::default() }))
+    });
+    let mut initialized = false;
+    let mut h = egui_kittest::Harness::builder().with_size(vec2(700.0, 500.0)).build_ui(move |ui| {
+        if !initialized {
+            crate::testing::setup(ui.ctx());
+            initialized = true;
+            ui.ctx().request_repaint();
+            return;
+        }
+        confirm_window(ui.ctx(), &Tokens::get(ui.ctx()));
+    });
+    h.run_steps(3);
+    h.get_by_label("Qwen Research License");
+    h.get_by_label_contains("non-commercial use only");
+    with(|s| s.confirm = None);
+}
+
+#[test]
 fn ds_finding_installed_names_are_cached_across_repaints() {
     let mut state = State::default();
     let first = cached_installed(&mut state, || HashSet::from(["sample.safetensors".into()]));

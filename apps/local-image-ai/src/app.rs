@@ -20,7 +20,7 @@ use crate::models::Models;
 use crate::settings::Settings;
 use crate::shell::{self, Shell};
 use crate::shortcuts;
-use crate::status::Status;
+use crate::status::{Notice, Status};
 use crate::tools::Tools;
 
 /// Undo memory per document beyond what its layers hold: Local Image's default Memory Usage.
@@ -140,6 +140,11 @@ impl AppState {
                 }
             }
             Outcome::Kept => {}
+            Outcome::Noticed { outcome, notice } => {
+                let dropped = matches!(&*outcome, Outcome::Patch { doc, .. } if self.docs.iter().all(|d| d.key != *doc));
+                self.apply(*outcome)?;
+                self.status.notice = (!dropped).then_some(notice);
+            }
         }
         Ok(())
     }
@@ -154,6 +159,8 @@ pub enum Outcome {
     Image { name: String, image: Image, from: Option<PathBuf> },
     /// The job kept its results to show them itself, as Generate keeps drafts for the user to pick.
     Kept,
+    /// A result that is worth a second look; `notice` says why.
+    Noticed { outcome: Box<Outcome>, notice: Notice },
 }
 
 /// A job working on its own thread.
@@ -233,7 +240,10 @@ impl App {
         }
         let kind = self.state.job;
         match self.jobs.get_mut(kind).run(ctx, &mut self.state) {
-            Ok(running) => self.state.running = Some(running),
+            Ok(running) => {
+                self.state.status.notice = None;
+                self.state.running = Some(running);
+            }
             Err(error) => self.state.last = Some(Finished { label: kind.label().to_owned(), elapsed: Duration::ZERO, error: Some(error) }),
         }
     }
@@ -249,6 +259,7 @@ impl eframe::App for App {
                 self.state.last = Some(Finished { label: li_i18n::tl!("Autosave").to_owned(), elapsed: Duration::ZERO, error: Some(error) });
             }
         }
+        self.jobs.cutout.follow(&self.state.status);
         shortcuts::handle(&ctx, self);
         shell::show(ui, self);
         crate::settings::show(&ctx, &mut self.state.settings);
@@ -323,6 +334,23 @@ mod tests {
         let open = state.doc().unwrap();
         assert!(open.doc.layers().is_empty());
         assert!(open.doc.working_mask().data.iter().any(|&v| v != 0), "the selection stays to run again");
+    }
+
+    #[test]
+    fn a_notice_shows_only_when_its_result_was_added() {
+        let notice = Notice { title: "look again", detail: "" };
+        for closed in [false, true] {
+            let mut state = AppState::new(Settings::default());
+            state.add_doc("photo.tif".into(), None, rgb(8, 8)).unwrap();
+            let open = state.doc_mut().unwrap();
+            let (doc, job) = (open.key, open.doc.start_whole_job(li_ai_doc::JobKind::Cutout));
+            let patch = Image::from_u8(8, 8, ChannelLayout::Rgba, vec![200; 256]).unwrap();
+            if closed {
+                state.docs.clear();
+            }
+            state.apply(Outcome::Noticed { outcome: Box::new(Outcome::Patch { doc, job, patch, recipe: Value::Null }), notice }).unwrap();
+            assert_eq!(state.status.notice.is_some(), !closed);
+        }
     }
 
     #[test]
