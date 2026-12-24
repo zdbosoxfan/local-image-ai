@@ -141,8 +141,9 @@ impl AppState {
             }
             Outcome::Kept => {}
             Outcome::Noticed { outcome, notice } => {
+                let dropped = matches!(&*outcome, Outcome::Patch { doc, .. } if self.docs.iter().all(|d| d.key != *doc));
                 self.apply(*outcome)?;
-                self.status.notice = Some(notice);
+                self.status.notice = (!dropped).then_some(notice);
             }
         }
         Ok(())
@@ -333,6 +334,23 @@ mod tests {
         let open = state.doc().unwrap();
         assert!(open.doc.layers().is_empty());
         assert!(open.doc.working_mask().data.iter().any(|&v| v != 0), "the selection stays to run again");
+    }
+
+    #[test]
+    fn a_notice_shows_only_when_its_result_was_added() {
+        let notice = Notice { title: "look again", detail: "" };
+        for closed in [false, true] {
+            let mut state = AppState::new(Settings::default());
+            state.add_doc("photo.tif".into(), None, rgb(8, 8)).unwrap();
+            let open = state.doc_mut().unwrap();
+            let (doc, job) = (open.key, open.doc.start_whole_job(li_ai_doc::JobKind::Cutout));
+            let patch = Image::from_u8(8, 8, ChannelLayout::Rgba, vec![200; 256]).unwrap();
+            if closed {
+                state.docs.clear();
+            }
+            state.apply(Outcome::Noticed { outcome: Box::new(Outcome::Patch { doc, job, patch, recipe: Value::Null }), notice }).unwrap();
+            assert_eq!(state.status.notice.is_some(), !closed);
+        }
     }
 
     #[test]
