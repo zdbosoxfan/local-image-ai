@@ -326,22 +326,18 @@ fn a_cutout_that_stays_see_through_is_kept_with_a_notice() {
     let (mut h, photo) = window();
     until(&mut h, "Qwen Image 2.1", |h| tier(h) == Tier::Qwen);
     h.state_mut().jobs.cutout.output = Output::Colour;
-    // The first `soft` columns are half-transparent.
+    let pixels = image::RgbaImage::from_raw(200, 160, photo.to_rgba8()).unwrap();
+    // The photo with 120 columns kept, the first `soft` of them half-transparent.
     let result = |soft: u32| {
         let mut png = std::io::Cursor::new(Vec::new());
-        let picture = image::RgbaImage::from_fn(200, 160, |x, _| {
-            image::Rgba([
-                9,
-                9,
-                9,
-                if x < soft {
-                    128
-                } else if x < 120 {
-                    255
-                } else {
-                    0
-                },
-            ])
+        let picture = image::RgbaImage::from_fn(200, 160, |x, y| {
+            let [r, g, b, _] = pixels.get_pixel(x, y).0;
+            let alpha = match x {
+                x if x < soft => 128,
+                0..120 => 255,
+                _ => 0,
+            };
+            image::Rgba([r, g, b, alpha])
         });
         picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
         png.into_inner()
@@ -361,7 +357,7 @@ fn a_cutout_that_stays_see_through_is_kept_with_a_notice() {
         .collect();
     assert_eq!((seeds.len(), &recipe["seed"]), (3, &seeds[1]), "the result with the fewest half-transparent pixels, and its seed");
 
-    let notice = "Parts of the subject may be see-through.";
+    let notice = "This cutout may be incomplete.";
     until(&mut h, "the notice", |h| h.query_by_label(notice).is_some());
     // The card's first frame only sizes it; click where it settles.
     h.step();

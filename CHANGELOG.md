@@ -14,9 +14,9 @@ All notable changes to Local Image are recorded here. The format follows
 
 - Local Image AI: Cutout can find the subject with Qwen Image 2.1 on ComfyUI. It is the default
   while ComfyUI is connected and has the model's files; otherwise Fast is. The photo's own pixels
-  are kept, and only the outline comes from the model. A cutout that comes back empty or largely
-  see-through runs again, up to three times; if it stays see-through, the best one is kept with a
-  notice.
+  are kept, and only the outline comes from the model. A cutout that comes back empty, largely
+  see-through or with its background runs again, up to three times; if none is clean, the best one
+  is kept with a notice.
 
 - Local Image offers Qwen Image 2.1 again: it can be downloaded in Settings › Local AI and picked
   in the Generate panel, and a saved choice of it runs it again. It is not a default there.

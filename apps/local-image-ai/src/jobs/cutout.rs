@@ -237,8 +237,8 @@ impl Job for Cutout {
             };
             Ok(if run.is_some_and(|run| run.incomplete) {
                 let notice = Notice {
-                    title: tl!("Parts of the subject may be see-through."),
-                    detail: tl!("That is right for glass, smoke or a veil. If it is wrong here, run the cutout again, or choose Fast or Better Quality."),
+                    title: tl!("This cutout may be incomplete."),
+                    detail: tl!("Check the edges and see-through parts. Run it again, or choose an on-device model."),
                 };
                 Outcome::Noticed { outcome: Box::new(outcome), notice }
             } else {
