@@ -213,12 +213,13 @@ impl Job for Cutout {
         let settings = self.clone();
         let (model, name) = settings.tier.model();
         let models = li_ai::AiSettings::cached_model_dir();
+        let seed = li_ai::ops::new_seed();
         Ok(Running::spawn(ctx, format!("{} - {name}", tl!("Cutout")), move |control| {
-            let matte = pixels::matte(&base, settings.tier, &models, control)?;
+            let (matte, variant) = pixels::matte(&base, settings.tier, &models, seed, control)?;
             let image = cut_out(&base, matte, &settings, control)?;
             Ok(match layer {
                 Some(job) => {
-                    let recipe = json!({
+                    let mut recipe = json!({
                         "model": model,
                         "refine": settings.refine,
                         "decontaminate": settings.decontaminate,
@@ -226,6 +227,10 @@ impl Job for Cutout {
                         "colour": settings.colour,
                         "blur": settings.blur,
                     });
+                    if let Some(variant) = variant {
+                        recipe["variant"] = variant.into();
+                        recipe["seed"] = seed.into();
+                    }
                     Outcome::Patch { doc: key, job, patch: image, recipe }
                 }
                 None => Outcome::Image { name: format!("{stem} - {}", settings.output.label()), image, from },

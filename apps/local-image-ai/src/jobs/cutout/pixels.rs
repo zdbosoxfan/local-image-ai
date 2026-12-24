@@ -13,15 +13,18 @@ use photocraft_codecs::{ChannelLayout, Image};
 
 use super::{Cutout, Output, Tier};
 
-/// The subject's coverage, one byte per pixel, straight from the model.
-pub(super) fn matte(base: &Image, tier: Tier, models: &Path, control: &JobControl) -> anyhow::Result<Vec<u8>> {
+/// The subject's coverage, one byte per pixel, straight from the model, and the variant that made it
+/// for the model on ComfyUI, the only one that uses `seed`.
+pub(super) fn matte(base: &Image, tier: Tier, models: &Path, seed: u64, control: &JobControl) -> anyhow::Result<(Vec<u8>, Option<&'static str>)> {
     let (width, height) = base.dimensions();
     let rgba = image::RgbaImage::from_raw(width, height, base.to_rgba8()).context("the image is too large for the subject model")?;
-    let matte = match tier {
-        Tier::Qwen => li_ai::service().cutout(&rgba, li_ai::ops::new_seed(), control)?,
-        Tier::Fast | Tier::Better => li_ai::ops::cpu_cutout(&rgba, tier == Tier::Better, models, control)?,
-    };
-    Ok(matte.into_raw())
+    Ok(match tier {
+        Tier::Qwen => {
+            let (matte, variant) = li_ai::service().cutout(&rgba, seed, control)?;
+            (matte.into_raw(), Some(variant))
+        }
+        Tier::Fast | Tier::Better => (li_ai::ops::cpu_cutout(&rgba, tier == Tier::Better, models, control)?.into_raw(), None),
+    })
 }
 
 /// Turns `matte` into `settings.output`, at the base's bit depth. A colour or blur background is

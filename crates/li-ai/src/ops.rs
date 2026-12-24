@@ -901,9 +901,10 @@ impl Ai {
         Ok(if edit { resize_to(&out, w, h) } else { out })
     }
 
-    /// Background removal with Qwen Image 2.1: the matte of `image`'s subject, at its size. Callers
-    /// put it over the original pixels, since the model repaints the colours.
-    pub fn cutout(&self, image: &RgbaImage, seed: u64, ctl: &JobControl) -> Result<GrayImage> {
+    /// Background removal with Qwen Image 2.1: the matte of `image`'s subject, at its size, and the
+    /// variant that made it. Callers put the matte over the original pixels, since the model
+    /// repaints the colours.
+    pub fn cutout(&self, image: &RgbaImage, seed: u64, ctl: &JobControl) -> Result<(GrayImage, &'static str)> {
         ctl.check()?;
         ctl.set_stage(Stage::Preparing);
         let info = self.inventory()?;
@@ -913,7 +914,7 @@ impl Ai {
         req.variant = preset.variant.clone();
         req.source = Some(image.clone());
         req.seed = seed;
-        imaging::finish_cutout(&self.qwen21_generate(&req, &a, &[], &info, ctl)?)
+        Ok((imaging::finish_cutout(&self.qwen21_generate(&req, &a, &[], &info, ctl)?)?, &preset.variant))
     }
 
     /// Runs an imported custom workflow: its marked fields get `inputs`; `images` fills its

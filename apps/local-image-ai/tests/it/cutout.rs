@@ -265,7 +265,11 @@ fn a_qwen_cutout_keeps_the_photos_own_pixels_in_every_output() {
             Output::Blur | Output::Mask => {}
         }
         if matches!(output, Output::Colour | Output::Blur) {
-            assert_eq!(doc.layers().last().unwrap().candidates[0].recipe["model"], "qwen");
+            let recipe = &doc.layers().last().unwrap().candidates[0].recipe;
+            assert_eq!((&recipe["model"], &recipe["variant"]), (&"qwen".into(), &"int8".into()));
+            let prompt = comfy.prompts().pop().unwrap();
+            let sampler = prompt.as_object().unwrap().values().find(|n| n["class_type"] == "KSampler").unwrap();
+            assert_eq!(recipe["seed"], sampler["inputs"]["seed"], "the seed that ran");
         }
     }
     assert_eq!(comfy.prompts().len(), 4);

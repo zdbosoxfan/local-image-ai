@@ -957,7 +957,7 @@ mod tests {
                 160,
                 |x, y| if (60..140).contains(&x) && (40..120).contains(&y) { Rgba([250, 200, 0, 255]) } else { Rgba([20, 20, 20, 255]) },
             );
-        let matte = ai.cutout(&subject, 3, &ctl).unwrap();
+        let (matte, _) = ai.cutout(&subject, 3, &ctl).unwrap();
         assert_eq!(input("TextEncodeQwenImage21")["prompt"], "Remove the background, and output a PNG image");
         assert_eq!(matte.dimensions(), (200, 160));
         assert_eq!((matte.get_pixel(100, 80)[0], matte.get_pixel(5, 5)[0]), (255, 0));
