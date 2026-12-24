@@ -20,7 +20,7 @@ photocraft-vecfx = { path = "crates/pc-vecfx" }
 photocraft-affinity = { path = "crates/pc-affinity" }
 photocraft-pdf = { path = "crates/pc-pdf" }
 photocraft-svg = { path = "crates/pc-svg" }
-kurbo = { version = "=0.13.1" }
+kurbo = { version = "=0.13.2" }
 linesweeper = { version = "=0.4.0" }
 polycool = { version = "=0.4.0" }
 photocraft-pathops = { path = "crates/pc-pathops" }
