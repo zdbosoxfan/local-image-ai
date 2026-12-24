@@ -367,6 +367,11 @@ fn qwen_21_is_ready_with_any_mix_of_precisions() {
     let missing = |unets: &[&str], clips: &[&str]| ready_preset(ModelId::Qwen, &with(unets, clips)).unwrap_err().to_string();
     assert!(missing(&[], &[clip_int8]).contains(int8), "names the default download");
     assert!(missing(&[bf16], &["qwen3vl_4b_bf16.safetensors"]).contains("qwen3vl_8b"), "another encoder does not serve");
+    // The graph's text encoder loader does not list GGUF files; the GGUF one does.
+    let mut gguf = with(&[bf16], &[]);
+    gguf.0["CLIPLoaderGGUF"]["input"]["required"]["clip_name"] = json!([["Qwen3VL-8B-Q4_K_M.gguf"]]);
+    let ready = ready_preset(ModelId::Qwen, &gguf).map(|(_, a)| a.files);
+    assert!(ready.as_ref().is_err_and(|e| e.to_string().contains("qwen3vl_8b")), "{ready:?}");
 }
 
 /// `ae.safetensors` is matched by name or stem, never as a substring of another VAE.

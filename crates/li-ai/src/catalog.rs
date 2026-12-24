@@ -592,12 +592,14 @@ pub fn availability(preset: &Preset, info: &ObjectInfo) -> Availability {
         } else {
             let (class, input) = f.role.loader();
             // A text encoder or VAE in another precision serves as well as the pinned one, but only
-            // the same model: a family's sizes can take different encoders. The family's order of
-            // preference comes first.
-            let key = |name: &str| crate::stem::stem_key(name).key;
-            info.find_file(class, input, &f.name)
-                .or_else(|| components.iter().find(|(role, name)| *role == f.role && key(name) == key(&f.name)).map(|(_, name)| name.clone()))
-                .or_else(|| is_component(f.role).then(|| crate::inventory::installed_stem(info, f.role, &f.name)).flatten())
+            // the same model (a family's sizes can take different encoders) and only from the
+            // loader the graph uses. The family's order of preference comes first.
+            let stand_in = || {
+                let key = |name: &str| crate::stem::stem_key(name).key;
+                let same: Vec<String> = info.choices(class, input).into_iter().filter(|x| key(x) == key(&f.name)).collect();
+                components.iter().map(|(_, name)| name).find(|name| same.contains(name)).or_else(|| same.iter().min_by_key(|x| x.len())).cloned()
+            };
+            info.find_file(class, input, &f.name).or_else(|| is_component(f.role).then(stand_in).flatten())
         };
         match found {
             Some(found) => {
