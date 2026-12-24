@@ -16,7 +16,7 @@ All notable changes to Local Image are recorded here. The format follows
   are kept, and only the outline comes from the model.
 
 - Local Image offers Qwen Image 2.1 again: it can be downloaded in Settings › Local AI and picked
-  in the Generate panel, and a saved choice of it runs it again. It never became a default there.
+  in the Generate panel, and a saved choice of it runs it again. It is not a default there.
 
 ### Removed
 
@@ -72,8 +72,8 @@ All notable changes to Local Image are recorded here. The format follows
   publicly that outputs are not covered by it. The licence is shown before a download: check it for
   your own use.
 
-- Settings › Local AI shows the licence, with a link and what to check, beside the download of every
-  model whose licence leaves something open.
+- Settings › Local AI and Set Up Models show the licence, with a link and what to check, beside the
+  download of every model whose licence leaves something open.
 
 - Generative Fill and Generate Background now run on FLUX.2 Klein 4B instead of Qwen Image 2.1.
   Their old "engine" setting is ignored.
