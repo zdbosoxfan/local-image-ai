@@ -235,7 +235,7 @@ impl Job for Cutout {
                 }
                 None => Outcome::Image { name: format!("{stem} - {}", settings.output.label()), image, from },
             };
-            Ok(if run.is_some_and(|run| run.see_through) {
+            Ok(if run.is_some_and(|run| run.incomplete) {
                 let notice = Notice {
                     title: tl!("Parts of the subject may be see-through."),
                     detail: tl!("That is right for glass, smoke or a veil. If it is wrong here, run the cutout again, or choose Fast or Better Quality."),
