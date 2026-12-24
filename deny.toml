@@ -27,6 +27,9 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant merged into zbus 6; via eframe/accesskit_unix; no compatible upgrade yet" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names merged into zbus 6; via eframe/accesskit_unix; no compatible upgrade yet" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive merged into zbus 6; via eframe/accesskit_unix; no compatible upgrade yet" },
+    # chrono, flagged unmaintained 2026-11 (no fixed version exists). It comes in through rawler (the
+    # raw reader), rmcp and schemars. Clears when they move to jiff or time. Recorded 2026-12-24.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no fixed version; via rawler, rmcp and schemars; clears when they drop chrono" },
     # --- zip 7.2.0 extraction advisories, fixed in >=9.0.0, which candle-core =0.9.2 (zip ^7.2.0)
     # does not allow. candle only reads named entries; the one extraction (xtask Windows signing,
     # Microsoft's NuGet package) uses xtask's extract_plain_files, which confines paths to the
