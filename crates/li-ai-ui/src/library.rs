@@ -196,10 +196,19 @@ pub fn licence_chip(ui: &mut egui::Ui, verdict: &ClientUse) -> egui::Response {
 }
 
 /// What the licences of `files` leave to the person's own reading, each under the licence's name,
-/// which opens its text.
+/// which opens its text. A prompt enhancer without a record shows its model's licence.
 pub fn licence_notes(ui: &mut egui::Ui, files: &[li_ai::family::FileSpec]) {
     let mut shown: Vec<&str> = Vec::new();
-    for licence in files.iter().flat_map(|f| li_ai::licence::licences(f, None)) {
+    let mut licences = Vec::new();
+    for file in files {
+        licences.extend(li_ai::licence::licences(file, None));
+        if let Some(model) = li_ai::licence::enhanced_model(file) {
+            let text = tl!("{file}: its own licence is not recorded. Its model's licence is {licence}.");
+            ui.label(li_i18n::fmt(text, &[("file", &file.name), ("licence", &model.name)]));
+            licences.push(model);
+        }
+    }
+    for licence in licences {
         let Some(caveat) = licence.caveat.as_deref().filter(|_| !shown.contains(&licence.name.as_str())) else { continue };
         shown.push(&licence.name);
         if ui.link(&licence.name).on_hover_text(tl!("Read the licence")).clicked() {

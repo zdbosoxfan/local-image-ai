@@ -13,6 +13,7 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 
 use crate::arch::FileKind;
+use crate::detect::{Gen, generation};
 use crate::family::{FileSpec, Registry, Role};
 use crate::identify::Identity;
 
@@ -116,6 +117,17 @@ pub fn licences(file: &FileSpec, detected: Option<&Identity>) -> Vec<&'static Li
     ids.sort_unstable();
     ids.dedup();
     ids.into_iter().filter_map(|id| ix.table.licences.get(id)).collect()
+}
+
+/// The licence of the model whose prompt enhancer `file` is, when the enhancer has no record of its
+/// own.
+pub fn enhanced_model(file: &FileSpec) -> Option<&'static Licence> {
+    if !crate::browser::hf::is_prompt_enhancer(&file.name) || !licences(file, None).is_empty() {
+        return None;
+    }
+    let Gen::Known(arch) = generation(&file.name) else { return None };
+    let table = &index().table;
+    table.lora_bases.iter().find(|b| b.arch == arch && b.variant.is_none()).and_then(|b| table.licences.get(&b.licence))
 }
 
 /// The verdict for `file`: its strictest licence record, or [`ClientUse::Unreviewed`].

@@ -209,6 +209,18 @@ fn the_download_dialog_shows_each_files_own_licence_notes() {
 }
 
 #[test]
+fn a_prompt_enhancer_shows_its_models_licence_and_that_its_own_is_not_recorded() {
+    let mut h = harness(fixture(), MOSS, vec2(1100.0, 760.0));
+    let name = "qwen3.5_9b_qwen_image_2.1_pe_t2i.int8_convrot.safetensors";
+    let planned = li_ai::browser::PlannedFile { name: name.into(), folder: "text_encoders".into(), url: String::new(), bytes: 1, sha256: String::new() };
+    with(|s| s.confirm_download = Some(li_ai::browser::Plan { files: vec![planned], ..Default::default() }));
+    h.run_steps(3);
+    h.get_by_label("Download");
+    assert!(h.query_by_label_contains(&format!("{name}: its own licence is not recorded.")).is_some());
+    assert!(h.query_by_label("Qwen Research License").is_some() && h.query_by_label_contains("non-commercial use only").is_some());
+}
+
+#[test]
 fn verify_all_tests_the_untested_models_and_cancel_stops_it() {
     let mut h = harness(fixture(), FLUX3, vec2(1100.0, 760.0));
     h.get_by_label("Verify all ready (2)").click();
