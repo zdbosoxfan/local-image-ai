@@ -20,7 +20,7 @@ use crate::models::Models;
 use crate::settings::Settings;
 use crate::shell::{self, Shell};
 use crate::shortcuts;
-use crate::status::Status;
+use crate::status::{Notice, Status};
 use crate::tools::Tools;
 
 /// Undo memory per document beyond what its layers hold: Local Image's default Memory Usage.
@@ -140,6 +140,10 @@ impl AppState {
                 }
             }
             Outcome::Kept => {}
+            Outcome::Noticed { outcome, notice } => {
+                self.apply(*outcome)?;
+                self.status.notice = Some(notice);
+            }
         }
         Ok(())
     }
@@ -154,6 +158,8 @@ pub enum Outcome {
     Image { name: String, image: Image, from: Option<PathBuf> },
     /// The job kept its results to show them itself, as Generate keeps drafts for the user to pick.
     Kept,
+    /// A result that is worth a second look; `notice` says why.
+    Noticed { outcome: Box<Outcome>, notice: Notice },
 }
 
 /// A job working on its own thread.
@@ -233,7 +239,10 @@ impl App {
         }
         let kind = self.state.job;
         match self.jobs.get_mut(kind).run(ctx, &mut self.state) {
-            Ok(running) => self.state.running = Some(running),
+            Ok(running) => {
+                self.state.status.notice = None;
+                self.state.running = Some(running);
+            }
             Err(error) => self.state.last = Some(Finished { label: kind.label().to_owned(), elapsed: Duration::ZERO, error: Some(error) }),
         }
     }

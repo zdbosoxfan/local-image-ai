@@ -311,12 +311,70 @@ fn a_picture_without_transparency_is_an_error_that_leaves_the_photo_alone() {
     until(&mut h, "Qwen Image 2.1", |h| tier(h) == Tier::Qwen);
     let mut opaque = std::io::Cursor::new(Vec::new());
     image::RgbaImage::from_raw(200, 160, photo.to_rgba8()).unwrap().write_to(&mut opaque, image::ImageFormat::Png).unwrap();
-    comfy.next_output(opaque.into_inner());
+    comfy.queue_outputs(vec![opaque.into_inner(); 3]);
     cut(&mut h);
     assert!(error(&h).unwrap().contains("no transparency"), "{:?}", error(&h));
     assert_eq!(h.state().state.docs.len(), 1);
     assert!(h.state().state.doc().unwrap().doc.layers().is_empty());
     assert_eq!(tier(&h), Tier::Qwen, "no other model steps in");
+}
+
+#[test]
+fn a_cutout_that_stays_see_through_is_kept_with_a_notice() {
+    let comfy = MockComfy::start().unwrap();
+    let _service = Service::point_at(comfy.host());
+    let (mut h, photo) = window();
+    until(&mut h, "Qwen Image 2.1", |h| tier(h) == Tier::Qwen);
+    h.state_mut().jobs.cutout.output = Output::Colour;
+    // The first `soft` columns are half-transparent.
+    let result = |soft: u32| {
+        let mut png = std::io::Cursor::new(Vec::new());
+        let picture = image::RgbaImage::from_fn(200, 160, |x, _| {
+            image::Rgba([
+                9,
+                9,
+                9,
+                if x < soft {
+                    128
+                } else if x < 120 {
+                    255
+                } else {
+                    0
+                },
+            ])
+        });
+        picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        png.into_inner()
+    };
+    comfy.queue_outputs([result(100), result(60), result(80)]);
+    comfy.delay_ms.store(300, std::sync::atomic::Ordering::SeqCst);
+    h.step();
+    h.get_by_label("Cut out").click();
+    until(&mut h, "the second run", |h| h.query_by_label_contains("trying again").is_some());
+    until(&mut h, "the cutout", |h| h.state().state.last.is_some());
+    assert_eq!(error(&h), None);
+    let recipe = h.state().state.doc().unwrap().doc.layers()[0].candidates[0].recipe.clone();
+    let seeds: Vec<_> = comfy
+        .prompts()
+        .iter()
+        .map(|graph| graph.as_object().unwrap().values().find(|n| n["class_type"] == "KSampler").unwrap()["inputs"]["seed"].clone())
+        .collect();
+    assert_eq!((seeds.len(), &recipe["seed"]), (3, &seeds[1]), "the result with the fewest half-transparent pixels, and its seed");
+
+    let notice = "Parts of the subject may be see-through.";
+    until(&mut h, "the notice", |h| h.query_by_label(notice).is_some());
+    // The card's first frame only sizes it; click where it settles.
+    h.step();
+    h.get_by_label("Dismiss").click();
+    until(&mut h, "the dismissal", |h| h.query_by_label(notice).is_none());
+
+    comfy.queue_outputs([result(100), result(60), result(80)]);
+    cut(&mut h);
+    until(&mut h, "the notice again", |h| h.query_by_label(notice).is_some());
+    open(&mut h, &photo);
+    cut(&mut h);
+    h.run_steps(2);
+    assert!(h.query_by_label(notice).is_none(), "a clean cutout has nothing to say");
 }
 
 #[test]

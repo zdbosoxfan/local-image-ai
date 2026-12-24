@@ -7,21 +7,22 @@ use std::path::Path;
 
 use anyhow::Context;
 use li_ai::JobControl;
+use li_ai::ops::CutoutRun;
 use li_matte::RgbImage;
 use li_matte::cf_matting::{MattingParams, closed_form_matting_tiled, estimate_foreground, trimap_from_mask};
 use photocraft_codecs::{ChannelLayout, Image};
 
 use super::{Cutout, Output, Tier};
 
-/// The subject's coverage, one byte per pixel, straight from the model, and the variant that made it
-/// for the model on ComfyUI, the only one that uses `seed`.
-pub(super) fn matte(base: &Image, tier: Tier, models: &Path, seed: u64, control: &JobControl) -> anyhow::Result<(Vec<u8>, Option<&'static str>)> {
+/// The subject's coverage, one byte per pixel, straight from the model, and how the model on ComfyUI,
+/// the only one that uses `seed`, made it.
+pub(super) fn matte(base: &Image, tier: Tier, models: &Path, seed: u64, control: &JobControl) -> anyhow::Result<(Vec<u8>, Option<CutoutRun>)> {
     let (width, height) = base.dimensions();
     let rgba = image::RgbaImage::from_raw(width, height, base.to_rgba8()).context("the image is too large for the subject model")?;
     Ok(match tier {
         Tier::Qwen => {
-            let (matte, variant) = li_ai::service().cutout(&rgba, seed, control)?;
-            (matte.into_raw(), Some(variant))
+            let (matte, run) = li_ai::service().cutout(&rgba, seed, control)?;
+            (matte.into_raw(), Some(run))
         }
         Tier::Fast | Tier::Better => (li_ai::ops::cpu_cutout(&rgba, tier == Tier::Better, models, control)?.into_raw(), None),
     })

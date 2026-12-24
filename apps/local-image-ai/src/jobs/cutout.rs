@@ -16,7 +16,7 @@ use serde_json::json;
 
 use crate::app::{AppState, Outcome, Running};
 use crate::jobs::{Job, edit};
-use crate::status::Status;
+use crate::status::{Notice, Status};
 use crate::tools::ToolKind;
 
 pub use pixels::cut_out;
@@ -215,9 +215,9 @@ impl Job for Cutout {
         let models = li_ai::AiSettings::cached_model_dir();
         let seed = li_ai::ops::new_seed();
         Ok(Running::spawn(ctx, format!("{} - {name}", tl!("Cutout")), move |control| {
-            let (matte, variant) = pixels::matte(&base, settings.tier, &models, seed, control)?;
+            let (matte, run) = pixels::matte(&base, settings.tier, &models, seed, control)?;
             let image = cut_out(&base, matte, &settings, control)?;
-            Ok(match layer {
+            let outcome = match layer {
                 Some(job) => {
                     let mut recipe = json!({
                         "model": model,
@@ -227,13 +227,22 @@ impl Job for Cutout {
                         "colour": settings.colour,
                         "blur": settings.blur,
                     });
-                    if let Some(variant) = variant {
-                        recipe["variant"] = variant.into();
-                        recipe["seed"] = seed.into();
+                    if let Some(run) = &run {
+                        recipe["variant"] = run.variant.into();
+                        recipe["seed"] = run.seed.into();
                     }
                     Outcome::Patch { doc: key, job, patch: image, recipe }
                 }
                 None => Outcome::Image { name: format!("{stem} - {}", settings.output.label()), image, from },
+            };
+            Ok(if run.is_some_and(|run| run.see_through) {
+                let notice = Notice {
+                    title: tl!("Parts of the subject may be see-through."),
+                    detail: tl!("That is right for glass, smoke or a veil. If it is wrong here, run the cutout again, or choose Fast or Better Quality."),
+                };
+                Outcome::Noticed { outcome: Box::new(outcome), notice }
+            } else {
+                outcome
             })
         }))
     }
