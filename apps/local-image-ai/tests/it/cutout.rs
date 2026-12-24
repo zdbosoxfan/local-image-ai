@@ -275,6 +275,34 @@ fn a_qwen_cutout_keeps_the_photos_own_pixels_in_every_output() {
     assert_eq!(comfy.prompts().len(), 4);
 }
 
+/// A photo over the model's 4 megapixels goes to it smaller, and the matte comes back at the
+/// photo's size with its edges where the subject's are.
+#[test]
+fn a_qwen_cutout_of_a_very_wide_photo_keeps_its_size_and_edges() {
+    let comfy = MockComfy::start().unwrap();
+    let _service = Service::point_at(comfy.host());
+    let (mut h, _) = window();
+    until(&mut h, "Qwen Image 2.1", |h| tier(h) == Tier::Qwen);
+    let (width, height) = (8000, 600);
+    let (columns, rows) = (3000..5000, 150..450);
+    let samples: Vec<u8> =
+        (0..width * height).flat_map(|i| if columns.contains(&(i % width)) && rows.contains(&(i / width)) { [240, 200, 10] } else { [20; 3] }).collect();
+    open(&mut h, &Image::from_u8(width, height, ChannelLayout::Rgb, samples).unwrap());
+    cut(&mut h);
+    assert_eq!(error(&h), None);
+    let result = h.state().state.doc().unwrap().doc.flatten();
+    assert_eq!(result.dimensions(), (width, height));
+    let covered = |x: u32, y: u32| result.get(x, y, 3) > 0.5;
+    let across: Vec<u32> = (0..width).filter(|&x| covered(x, 300)).collect();
+    let down: Vec<u32> = (0..height).filter(|&y| covered(4000, y)).collect();
+    // One pixel the model sees is about two of the photo's.
+    for (found, subject) in [(across, columns), (down, rows)] {
+        let (first, end) = (found[0], found[found.len() - 1] + 1);
+        assert!(first.abs_diff(subject.start) <= 3 && end.abs_diff(subject.end) <= 3, "covered {first}..{end}, subject {subject:?}");
+        assert_eq!(found.len() as u32, end - first, "one solid subject");
+    }
+}
+
 #[test]
 fn a_picture_without_transparency_is_an_error_that_leaves_the_photo_alone() {
     let comfy = MockComfy::start().unwrap();

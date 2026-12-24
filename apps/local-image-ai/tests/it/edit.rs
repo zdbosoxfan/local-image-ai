@@ -106,6 +106,31 @@ fn an_edit_without_a_selection_changes_the_whole_image() {
     }
 }
 
+/// A photo over the model's 4 megapixels goes to it smaller, and the edit comes back at the
+/// photo's size with everything where it was.
+#[test]
+fn an_edit_of_a_very_wide_photo_keeps_its_size_and_edges() {
+    let comfy = MockComfy::start().unwrap();
+    let _service = Service::point_at(comfy.host());
+    let mut h = harness();
+    let (width, height, edge) = (8000, 600, 5000);
+    // Dark left of the edge, bright from it.
+    let samples: Vec<u8> = (0..width * height).flat_map(|i| [if i % width < edge { 32 } else { 224 }; 3]).collect();
+    h.state_mut().state.add_doc("patio.tif".into(), None, Image::from_u8(width, height, ChannelLayout::Rgb, samples).unwrap()).unwrap();
+    apply(&mut h, "make it warmer");
+
+    let doc = &h.state().state.doc().unwrap().doc;
+    let [layer] = doc.layers() else { panic!("one result layer, got {}", doc.layers().len()) };
+    assert_eq!((layer.candidates[0].recipe["model"].as_str(), layer.candidates[0].patch.dimensions()), (Some("qwen"), (width, height)));
+    let flat = doc.flatten();
+    assert_eq!(flat.dimensions(), (width, height));
+    for y in [0, 300, height - 1] {
+        let bright = (0..width).position(|x| flat.get(x, y, 0) > 0.5).unwrap() as u32;
+        // One pixel the model sees is about two of the photo's.
+        assert!(bright.abs_diff(edge) <= 3, "row {y} turns bright at {bright}, the photo at {edge}");
+    }
+}
+
 #[test]
 fn edit_runs_qwen_image_21_with_the_precisions_that_are_installed_until_another_model_is_picked() {
     let comfy = MockComfy::start().unwrap();
