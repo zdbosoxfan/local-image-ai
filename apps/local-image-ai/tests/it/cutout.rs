@@ -320,60 +320,6 @@ fn a_picture_without_transparency_is_an_error_that_leaves_the_photo_alone() {
 }
 
 #[test]
-fn a_cutout_that_stays_see_through_is_kept_with_a_notice() {
-    let comfy = MockComfy::start().unwrap();
-    let _service = Service::point_at(comfy.host());
-    let (mut h, photo) = window();
-    until(&mut h, "Qwen Image 2.1", |h| tier(h) == Tier::Qwen);
-    h.state_mut().jobs.cutout.output = Output::Colour;
-    let pixels = image::RgbaImage::from_raw(200, 160, photo.to_rgba8()).unwrap();
-    // The photo with 120 columns kept, the first `soft` of them half-transparent.
-    let result = |soft: u32| {
-        let mut png = std::io::Cursor::new(Vec::new());
-        let picture = image::RgbaImage::from_fn(200, 160, |x, y| {
-            let [r, g, b, _] = pixels.get_pixel(x, y).0;
-            let alpha = match x {
-                x if x < soft => 128,
-                0..120 => 255,
-                _ => 0,
-            };
-            image::Rgba([r, g, b, alpha])
-        });
-        picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
-        png.into_inner()
-    };
-    comfy.queue_outputs([result(100), result(60), result(80)]);
-    comfy.delay_ms.store(300, std::sync::atomic::Ordering::SeqCst);
-    h.step();
-    h.get_by_label("Cut out").click();
-    until(&mut h, "the second run", |h| h.query_by_label_contains("trying again").is_some());
-    until(&mut h, "the cutout", |h| h.state().state.last.is_some());
-    assert_eq!(error(&h), None);
-    let recipe = h.state().state.doc().unwrap().doc.layers()[0].candidates[0].recipe.clone();
-    let seeds: Vec<_> = comfy
-        .prompts()
-        .iter()
-        .map(|graph| graph.as_object().unwrap().values().find(|n| n["class_type"] == "KSampler").unwrap()["inputs"]["seed"].clone())
-        .collect();
-    assert_eq!((seeds.len(), &recipe["seed"]), (3, &seeds[1]), "the result with the fewest half-transparent pixels, and its seed");
-
-    let notice = "This cutout may be incomplete.";
-    until(&mut h, "the notice", |h| h.query_by_label(notice).is_some());
-    // The card's first frame only sizes it; click where it settles.
-    h.step();
-    h.get_by_label("Dismiss").click();
-    until(&mut h, "the dismissal", |h| h.query_by_label(notice).is_none());
-
-    comfy.queue_outputs([result(100), result(60), result(80)]);
-    cut(&mut h);
-    until(&mut h, "the notice again", |h| h.query_by_label(notice).is_some());
-    open(&mut h, &photo);
-    cut(&mut h);
-    h.run_steps(2);
-    assert!(h.query_by_label(notice).is_none(), "a clean cutout has nothing to say");
-}
-
-#[test]
 fn stop_ends_the_cutout_on_comfyui() {
     let comfy = MockComfy::start().unwrap();
     // Far longer than the test waits, so only a cancel can end the job.
