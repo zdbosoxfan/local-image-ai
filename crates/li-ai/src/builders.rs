@@ -93,7 +93,7 @@ fn file(files: &Files, role: Role) -> String {
     files.get(&role).cloned().unwrap_or_default()
 }
 
-fn is_gguf(name: &str) -> bool {
+pub(crate) fn is_gguf(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(".gguf")
 }
 

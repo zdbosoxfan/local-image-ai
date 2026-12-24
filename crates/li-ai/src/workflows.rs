@@ -4,6 +4,7 @@
 //! `LoadImage` nodes are created with an empty `image`; [`crate::comfy::ComfyClient::run`] uploads
 //! the pixels and fills them in.
 
+use crate::builders::is_gguf;
 use crate::family::Role;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -76,8 +77,17 @@ pub struct QwenParams<'a> {
 /// third output is an empty latent sized to reference 1, not an encoded starting image.
 pub fn qwen(files: &Files, p: &QwenParams) -> Built {
     let mut g = Graph::default();
-    g.node(1, "UNETLoader", json!({ "unet_name": f(files, Role::Unet), "weight_dtype": "default" }));
-    g.node(2, "CLIPLoader", json!({ "clip_name": f(files, Role::Clip), "type": "qwen_image", "device": "default" }));
+    let (unet, clip) = (f(files, Role::Unet), f(files, Role::Clip));
+    if is_gguf(&unet) {
+        g.node(1, "UnetLoaderGGUF", json!({ "unet_name": unet }));
+    } else {
+        g.node(1, "UNETLoader", json!({ "unet_name": unet, "weight_dtype": "default" }));
+    }
+    if is_gguf(&clip) {
+        g.node(2, "CLIPLoaderGGUF", json!({ "clip_name": clip, "type": "qwen_image" }));
+    } else {
+        g.node(2, "CLIPLoader", json!({ "clip_name": clip, "type": "qwen_image", "device": "default" }));
+    }
     g.node(3, "VAELoader", json!({ "vae_name": f(files, Role::Vae) }));
     let refs = p.references > 0;
     g.node(
@@ -227,6 +237,36 @@ mod tests {
         assert_eq!(edit.graph["4"]["inputs"]["resolution"], json!(0));
         assert_eq!(edit.graph["6"]["inputs"]["latent_image"], json!(["4", 2]));
         assert!(edit.graph.get("5").is_none());
+    }
+
+    #[test]
+    fn qwen_loads_gguf_files_with_the_gguf_loaders() {
+        let p = QwenParams {
+            sampler_name: "euler",
+            scheduler: "simple",
+            prompt: "p",
+            negative: "",
+            width: 1024,
+            height: 1024,
+            seed: 7,
+            steps: 25,
+            cfg: 1.0,
+            references: 0,
+            use_cache: false,
+            loras: &[],
+        };
+        let mut files = files();
+        for (role, node, loader, inputs) in [
+            (Role::Unet, "1", "UnetLoaderGGUF", json!({ "unet_name": "q4.GGUF" })),
+            (Role::Clip, "2", "CLIPLoaderGGUF", json!({ "clip_name": "q4.GGUF", "type": "qwen_image" })),
+        ] {
+            let plain = files.insert(role, "q4.GGUF".into()).unwrap();
+            let graph = qwen(&files, &p).graph;
+            assert_eq!((&graph[node]["class_type"], &graph[node]["inputs"]), (&json!(loader), &inputs));
+            let other = if node == "1" { "2" } else { "1" };
+            assert!(!graph[other]["class_type"].as_str().unwrap().contains("GGUF"), "the other file keeps its loader");
+            files.insert(role, plain);
+        }
     }
 
     #[test]
