@@ -88,7 +88,7 @@ impl Output {
 #[derive(Clone, Debug)]
 pub struct Cutout {
     pub tier: Tier,
-    /// The tier [`Cutout::follow`] chose, while nobody has picked one.
+    /// The tier [`Cutout::follow`] chose, while nobody has picked one or run it.
     pub automatic: Option<Tier>,
     /// Closed-form matting along the edge, for hair and fur.
     pub refine: bool,
@@ -108,7 +108,7 @@ impl Default for Cutout {
 }
 
 impl Cutout {
-    /// Until a tier is picked, uses Qwen Image 2.1 while ComfyUI can run it and Fast otherwise.
+    /// Until a tier is picked or run, uses Qwen Image 2.1 while ComfyUI can run it and Fast otherwise.
     pub fn follow(&mut self, status: &Status) {
         if self.automatic == Some(self.tier) {
             self.tier = if status.qwen().is_ok() { Tier::Qwen } else { Tier::Fast };
@@ -202,10 +202,8 @@ impl Job for Cutout {
         if let Some(reason) = self.blocked(&state.status) {
             anyhow::bail!(reason);
         }
-        if self.tier == Tier::Qwen {
-            // If ComfyUI stops during the run, Try again must not turn into a Fast cutout.
-            self.automatic = None;
-        }
+        // If ComfyUI starts or stops after this, Try again must still run the same model.
+        self.automatic = None;
         let open = state.doc_mut().context("open an image first")?;
         let base = open.doc.base().clone();
         let key = open.key;
