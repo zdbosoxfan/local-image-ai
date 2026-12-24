@@ -1073,6 +1073,7 @@ mod tests {
 
     #[test]
     fn qwen_21_gets_large_and_very_wide_photos_at_sizes_the_card_can_run() {
+        let _inventory = INVENTORY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let server = MockComfy::start().unwrap();
         server.delay_ms.store(1, Ordering::SeqCst);
         let ai = Ai::new(server.host());
