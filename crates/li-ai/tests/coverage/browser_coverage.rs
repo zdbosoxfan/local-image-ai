@@ -149,6 +149,17 @@ fn family_for_label_variants_and_unknown() {
     assert_eq!(family_for_label(reg, "Flux.3"), None);
 }
 
+#[test]
+fn only_qwen_2_itself_and_2_1_labels_name_qwen_image_21() {
+    let reg = registry();
+    for label in ["Qwen 2", "Qwen 2.1", "qwen 2.1 Turbo"] {
+        assert_eq!(family_for_label(reg, label).as_deref(), Some("qwen-image-21"), "{label}");
+    }
+    for label in ["Qwen 2.5 VL", "Qwen 2.5", "Qwen 2512"] {
+        assert_eq!(family_for_label(reg, label), None, "{label}");
+    }
+}
+
 // model_folder
 
 #[test]
