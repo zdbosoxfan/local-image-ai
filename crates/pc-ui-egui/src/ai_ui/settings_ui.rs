@@ -334,6 +334,9 @@ fn tool_row(
             }
         });
     });
+    if let Some(files) = catalog::on_device_files(spec.id) {
+        li_ai_ui::library::licence_notes(ui, &files.installed);
+    }
     if let Some(error) = dl.and_then(|d| d.error.as_ref()) {
         ui.label(RichText::new(error).color(t.danger));
     }

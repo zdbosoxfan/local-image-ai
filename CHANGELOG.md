@@ -15,6 +15,9 @@ All notable changes to Local Image are recorded here. The format follows
   while ComfyUI is connected and has the model's files; otherwise Fast is. The photo's own pixels
   are kept, and only the outline comes from the model.
 
+- Local Image offers Qwen Image 2.1 again: it can be downloaded in Settings › Local AI and picked
+  in the Generate panel, and a saved choice of it runs it again. It never became a default there.
+
 ### Removed
 
 - Qwen Image 2.1 Turbo is no longer offered or downloaded. An installed file runs through its
@@ -68,6 +71,9 @@ All notable changes to Local Image are recorded here. The format follows
   files work in any mix. Its own licence covers non-commercial use only; the publisher has said
   publicly that outputs are not covered by it. The licence is shown before a download: check it for
   your own use.
+
+- Settings › Local AI shows the licence, with a link and what to check, beside the download of every
+  model whose licence leaves something open.
 
 - Generative Fill and Generate Background now run on FLUX.2 Klein 4B instead of Qwen Image 2.1.
   Their old "engine" setting is ignored.

@@ -1431,6 +1431,7 @@ fn model_row(ui: &mut egui::Ui, t: &Tokens, info: &catalog::ModelInfo, p: &catal
                 }
             });
         });
+        li_ai_ui::library::licence_notes(ui, &p.files);
         if let Some(err) = dl.and_then(|d| d.error.as_ref()) {
             ui.label(RichText::new(err).color(t.danger).size(11.5));
         } else if let Some(Err(why)) = st.presets.get(&p.id()).filter(|_| st.connected) {
